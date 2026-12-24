@@ -109,7 +109,7 @@ async function syncNow(announce){
 function showPhase(next){phase=next;document.body.dataset.phase=next;if(next!=='ready'&&$('#dialog').open)$('#dialog').close();}
 function signedOut(msg=''){
  authMsg=msg;state=null;revision=null;for(const m of ['IN','US']){live[m]={};liveStatus[m]={};}liveOff=false;localCopy=null;allowlist=null;sync={status:'idle',at:null};showPhase('signin');notice();renderAccount();
- $('#screen').innerHTML='<form id="signin-form" class="panel auth" novalidate><h1>Sign in</h1><p class="subtle">Your paper portfolios are saved to your private Supabase account. Only authorized accounts can open trading data.</p><div id="auth-error" class="error" role="alert"'+(authMsg?'':' hidden')+'>'+esc(authMsg)+'</div><button type="button" class="google-btn full" data-act="google" id="google-btn">'+GOOGLE_G+'<span>Continue with Google</span></button><div class="divider"><span>or use email and password</span></div><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required></div><div class="field"><label for="password">Password</label><div class="password"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="secondary" data-act="toggle-password" aria-controls="password" aria-pressed="false">Show</button></div></div><button class="full secondary" type="submit" id="signin-btn">Sign in with email</button><p class="note">Signing in needs an internet connection. You stay signed in on this device until you sign out.</p></form>';
+ $('#screen').innerHTML='<div id="signin" class="panel auth"><h1>Sign in</h1><p class="subtle">Your paper portfolios are saved to your private Supabase account. Only authorized accounts can open trading data.</p><div id="auth-error" class="error" role="alert"'+(authMsg?'':' hidden')+'>'+esc(authMsg)+'</div><button type="button" class="google-btn full" data-act="google" id="google-btn">'+GOOGLE_G+'<span>Continue with Google</span></button><p class="note">Signing in needs an internet connection. You stay signed in on this device until you sign out.</p></div>';
  restoreAfterUpdate();
 }
 function loadingScreen(text){showPhase('loading');$('#screen').innerHTML='<div class="panel center"><span class="spinner"></span>'+esc(text)+'</div>';}
@@ -290,7 +290,6 @@ function download(name,text,type='text/csv;charset=utf-8'){
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.id==='close-dialog'){$('#dialog').close();return;}
- if(b.dataset.act==='toggle-password'){const i=$('#password'),show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Hide':'Show';b.setAttribute('aria-pressed',String(show));i.focus();return;}
  if(b.dataset.act==='update-now'){await updateNow();return;}
  if(b.dataset.act==='update-later'){updateHidden=true;renderUpdate();return;}
  if(b.dataset.act==='check-update'){await updater.check(true);return;}
@@ -353,14 +352,6 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;const f=e.target,d=new FormData(f),v=k=>String(d.get(k)??''),n=(k,label)=>E.numeric(v(k),label);
- if(f.id==='signin-form'){
-  const err=$('#auth-error'),btn=$('#signin-btn');
-  busy=true;locks();err.hidden=true;btn.classList.add('loading');btn.textContent='Signing in…';
-  try{await cloud.signIn(v('email'),v('password'));authMsg='';busy=false;await openCloud();}
-  catch(x){busy=false;err.textContent=x.message||String(x);err.hidden=false;btn.classList.remove('loading');btn.textContent='Sign in with email';}
-  finally{busy=false;locks();}
-  return;
- }
  if(!state||phase!=='ready')return;
  const close=()=>$('#dialog').close();
  if(f.id==='buy-form')await commit(a=>E.buy(a,{symbol:v('symbol'),qty:n('qty','Quantity'),entry:n('entry','Entry'),stop:n('stop','Stop'),target:n('target','Target'),strategy:v('strategy'),reason:v('reason'),risk:n('riskPct','Risk %')}),u=>{const l=u.lots[0];return 'Bought '+l.qty+' '+l.symbol+' for '+fmt(l.qty*l.entry)+'. Cash now '+fmt(u.cash)+' · Equity '+fmt(E.stats(u).equity)+'.';},()=>{draft='';tab='home';setTimeout(()=>refreshLive(),0);});

@@ -72,7 +72,13 @@ async function step(name,fn){await fn();passed++;console.log('✔',name);}
 const row=email=>[...mock.rows.values()].find(r=>r.user_id===ids[email]);
 const ids={fresh:mock.addUser('fresh@test.dev','Fresh-pass-1'),migrate:mock.addUser('migrate@test.dev','Migrate-pass-1')};
 ids['fresh@test.dev']=ids.fresh;ids['migrate@test.dev']=ids.migrate;
-async function signIn(email,password){await set('#email',email);await set('#password',password);await click('#signin-btn');}
+// The app offers Google sign-in only; the mock's Google consent signs in as the given test account.
+async function signIn(email){
+ const prev=mock.state.oauth;mock.state.oauth={...prev,user:email,name:'',avatar:''};
+ await click('[data-act=google]');
+ await waitFor("!['signin','loading'].includes(document.body.dataset.phase)",'signed in as '+email);
+ mock.state.oauth=prev;
+}
 
 try{
  cdp=await connect();
@@ -83,18 +89,14 @@ try{
   assert.equal(await js("getComputedStyle(document.querySelector('.nav')).display"),'none');
   await noOverflow('sign-in');await shot('1-signin');
  });
- await step('password visibility toggle',async()=>{
-  await click('[data-act=toggle-password]');assert.equal(await js("document.querySelector('#password').type"),'text');
-  await click('[data-act=toggle-password]');assert.equal(await js("document.querySelector('#password').type"),'password');
- });
- await step('wrong password shows an error and stays signed out',async()=>{
-  await signIn('fresh@test.dev','wrong');
-  await waitFor("!document.querySelector('#auth-error').hidden",'auth error');
-  assert.match(await text('#auth-error'),/Incorrect email or password/);
+ await step('sign-in screen offers only Google (no email or password fields)',async()=>{
+  assert.ok(await js("!!document.querySelector('[data-act=google]')"),'Continue with Google');
+  assert.equal(await js("document.querySelectorAll('#screen input').length"),0,'no inputs');
+  assert.doesNotMatch(await text('#screen'),/email and password|Password|Sign in with email/);
   assert.equal(await js("localStorage.getItem('oj-tradelab-session')"),null);
  });
  await step('new account: setup screen, then default ₹3,00,000 and $1,000',async()=>{
-  await signIn('fresh@test.dev','Fresh-pass-1');
+  await signIn('fresh@test.dev');
   await waitFor("document.body.dataset.phase==='setup'",'setup screen');
   assert.equal(await js("!!document.querySelector('[data-act=migrate-local]')"),false,'no local data to migrate');
   await noOverflow('setup');await shot('2-setup-fresh');
@@ -162,7 +164,7 @@ try{
  });
  await step('More tab shows the account with Sign out; no Cloud sync, UID or Install panels; no overflow',async()=>{
   await idle();await click('[data-tab=more]');
-  assert.match(await text('#screen'),/fresh@test\.dev\s+Signed in with email and password/);
+  assert.match(await text('#screen'),/fresh@test\.dev\s+Signed in with Google/);
   assert.ok(await js("!!document.querySelector('#screen [data-act=sign-out]')"),'Sign out on More');
   assert.doesNotMatch(await text('#screen'),/Cloud sync|Cloud revision|Install on iPhone|Supabase user ID|Run security check/);
   assert.equal(await js("!!document.querySelector('#screen #uid')"),false,'UID not on More');
@@ -179,7 +181,7 @@ try{
    const db=await new Promise((ok,no)=>{const r=indexedDB.open('oj-tradelab',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
    await new Promise((ok,no)=>{const tx=db.transaction('state','readwrite');tx.objectStore('state').put(s,'current');tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});db.close();return true;})()`);
   await goto();
-  await signIn('migrate@test.dev','Migrate-pass-1');
+  await signIn('migrate@test.dev');
   await waitFor("document.body.dataset.phase==='setup'&&!!document.querySelector('[data-act=migrate-local]')",'migration offer');
   assert.match(await text('#screen'),/US · 1 open/);
   await shot('6-setup-migrate');
@@ -194,7 +196,7 @@ try{
   await idle();await click('[data-tab=more]');await click('[data-act=sign-out]');
   await waitFor("document.body.dataset.phase==='signin'",'signed out');
   const rev=row('fresh').revision;
-  await signIn('fresh@test.dev','Fresh-pass-1');
+  await signIn('fresh@test.dev');
   await waitFor("document.body.dataset.phase==='ready'",'ready for existing account');
   assert.equal(row('fresh').revision,rev);
   assert.equal(row('fresh').payload.portfolios.US.lots.length,0,'local AAPL data was not pushed into the existing account');

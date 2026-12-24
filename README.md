@@ -7,7 +7,7 @@ Personal paper trading PWA for iPhone and desktop. Portfolios are stored in your
 - Long-only cash orders; shares sized automatically from risk % (default 1%, adjustable per trade and in settings); manual mark updates; stop/target alerts; editable levels; partial and total exits.
 - Realized/unrealized P&L, equity history, event-based drawdown, win rate, profit factor, average R per exit, strategy results.
 - Import Nifty 500 and S&P 500 stock master CSV files; example tickers included, not full index constituents or real quotations.
-- Google sign-in (plus email/password fallback) with name, email and profile picture shown; a server-side allow-list restricts the database to your account; cloud persistence in Supabase PostgreSQL, revision-based conflict protection, sync status, manual refresh, one-time upload of pre-cloud local data.
+- Google sign-in (the only sign-in option) with name, email and profile picture shown; a server-side allow-list restricts the database to your account; cloud persistence in Supabase PostgreSQL, revision-based conflict protection, sync status, manual refresh, one-time upload of pre-cloud local data.
 - Live prices for open positions and the trade form (Yahoo Finance for India/NSE and USA), updated every 30 s, through your own Supabase Edge Function (section 6).
 - Offline-installable app shell, five CSV export types, full JSON export. Responsive dark UI.
 
@@ -40,7 +40,9 @@ No DELETE policy is needed: the app never deletes cloud data.
 Because the publishable key is public, anyone could otherwise register an account in your project (RLS would still keep them out of your data, but they would use your free quota).
 Supabase dashboard > **Authentication > Sign In / Providers** > turn **off** "Allow new users to sign up" > Save. Keep the **Email** provider enabled.
 
-### 2b. Create your personal account (email/password only)
+### 2b. Email/password account (optional, not offered by the app)
+The app's sign-in screen offers only **Continue with Google** (2b-G). An email/password user is used only by `npm.cmd run check:cloud` for its signed-in checks. To block password sign-in completely, turn off Authentication > Sign In / Providers > **Email** (Google sign-in keeps working).
+
 Skip this if you use Google sign-in (2b-G).
 1. Supabase dashboard > **Authentication > Users** > **Add user** > **Create new user**.
 2. Enter your email and a strong password. Tick **Auto Confirm User**. Create.
@@ -48,7 +50,7 @@ Skip this if you use Google sign-in (2b-G).
 To change the password later, open your user under Authentication > Users and send a password recovery email or set a new password there. Do not delete the user: its `trading_state` row would be deleted with it.
 
 ### 2b-G. Google sign-in (recommended)
-The app has a **Continue with Google** button (email/password remains as a fallback). It uses Supabase's OAuth with PKCE: Google returns a one-time code to the app, which exchanges it for a session, so tokens never appear in the address bar. The Google client secret stays in Supabase; nothing secret is in this repository.
+The app's only sign-in option is **Continue with Google**. It uses Supabase's OAuth with PKCE: Google returns a one-time code to the app, which exchanges it for a session, so tokens never appear in the address bar. The Google client secret stays in Supabase; nothing secret is in this repository.
 1. **Google Cloud** (already done): OAuth client of type *Web application* with Authorized redirect URI `https://vvtwssbakklegyyqtzxu.supabase.co/auth/v1/callback`.
 2. **Supabase > Authentication > Sign In / Providers > Google**: enabled with that client ID and secret (already done).
 3. **Supabase > Authentication > URL Configuration**:
