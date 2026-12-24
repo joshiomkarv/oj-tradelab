@@ -1,4 +1,4 @@
-const CACHE='oj-tradelab-2.5.0';
+const CACHE='oj-tradelab-2.5.1';
 const FILES=['./','./index.html','./style.css','./app.js','./engine.js','./csv.js','./db.js','./cloud.js','./market-data.js','./supabase-config.js','./manifest.webmanifest','./assets/icon-192.png','./assets/icon-512.png'];
 // Only the static app shell is cached. Supabase Auth/Data requests (and any other
 // request, including authenticated API responses) always go straight to the network.

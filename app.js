@@ -24,7 +24,7 @@ function renderAccount(){
  box.setAttribute('aria-label',u?'Account: '+(u.name||u.email):'Account');
 }
 document.addEventListener('error',e=>{const img=e.target;if(img?.tagName==='IMG'&&img.dataset.initials!==undefined){const s=document.createElement('span');s.className=img.className+' initials';s.textContent=img.dataset.initials;s.setAttribute('aria-hidden','true');img.replaceWith(s);}},true);
-const APP_VERSION='2.5.0'; // keep in step with CACHE in sw.js
+const APP_VERSION='2.5.1'; // keep in step with CACHE in sw.js
 let marketData=createMarketData(); // replaced by the live-quotes function once signed in (see boot)
 // Live quotes are kept in memory and laid over the saved marks for display (P&L, equity,
 // stop/target alerts, sell price). They are saved to the cloud only via "Record prices".
@@ -203,7 +203,7 @@ async function refreshLive(manual=false){
   if(hits.length&&m===market)notice(hits.map(l=>l.symbol+(E.status(l,view)==='STOP HIT'?' hit its stop ('+fmt(l.stop)+')':' reached its target ('+fmt(l.target)+')')+' at '+fmt(view.marks[l.symbol].price)).join('\n'),E.status(hits[0],view)==='STOP HIT');
  }catch(e){
   liveStatus[m]={...liveStatus[m],tried:Date.now(),error:e.message||String(e)};
-  if(e.status===404||e.status===403)liveOff=true; // not deployed / not authorized: stop auto-updates until tapped
+  if(e.status===404||e.status===403||e.setup)liveOff=true; // not deployed / not authorized: stop auto-updates until tapped
  }finally{
   liveBusy=false;
   if(tab==='home'&&m===market&&!busy&&!$('#dialog').open)render();

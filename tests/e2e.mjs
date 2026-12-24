@@ -298,7 +298,7 @@ try{
  await step('live prices: function not deployed shows setup guidance; unknown symbol reported',async()=>{
   mock.state.quotesDeployed=false;mock.state.skew+=20000;
   await idle();await click('[data-act=live-refresh]');
-  await waitFor("/not set up yet/.test(document.querySelector('#live-status').innerText)",'not deployed message');
+  await waitFor("/not deployed yet/.test(document.querySelector('#live-status').innerText)",'not deployed message');
   mock.state.quotesDeployed=true;
   await click('[data-tab=trade]');await set('#symbol','NOSUCH');
   await waitFor("/Symbol not found/.test(document.querySelector('#symbol-live').innerText)",'unknown symbol');

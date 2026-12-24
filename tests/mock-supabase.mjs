@@ -122,7 +122,7 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
     return send(res,404,{message:'not found'});
    }
    if(u.pathname==='/functions/v1/quotes'){
-    if(!state.quotesDeployed)return send(res,404,{code:'NOT_FOUND',message:'Requested function was not found'});
+    if(!state.quotesDeployed)return req.socket.destroy(); // real Supabase answers 404 without CORS headers, so a cross-origin browser only sees a network error
     const chunks=[];for await(const c of req)chunks.push(c);
     const r=await quotes(new Request(base+u.pathname,{method:req.method,headers:Object.fromEntries(Object.entries(req.headers).filter(([,v])=>typeof v==='string')),body:['GET','HEAD','OPTIONS'].includes(req.method)?undefined:Buffer.concat(chunks)}));
     res.writeHead(r.status,Object.fromEntries(r.headers));return res.end(Buffer.from(await r.arrayBuffer()));

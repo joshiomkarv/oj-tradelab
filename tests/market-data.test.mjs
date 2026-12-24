@@ -30,5 +30,7 @@ test('provider errors surface clearly; not-deployed function and insecure URLs a
  await assert.rejects(p(404,'{}').quotes('IN',['TCS']),/not set up yet/);
  await assert.rejects(p(403,'{"error":"This account is not authorized for live prices."}').quotes('IN',['TCS']),/not authorized/);
  const offline=createMarketData({IN:edgeFunctionProvider({id:'live',label:'Live quotes',url:'https://example.supabase.co/functions/v1/quotes',fetch:async()=>{throw new TypeError('Failed to fetch');}})});
- await assert.rejects(offline.quotes('IN',['TCS']),/offline/);
+ await assert.rejects(offline.quotes('IN',['TCS']),e=>/not deployed yet/.test(e.message)&&e.setup===true,'blocked while online (e.g. function missing: 404 without CORS)');
+ const nav=Object.getOwnPropertyDescriptor(globalThis,'navigator');Object.defineProperty(globalThis,'navigator',{value:{onLine:false},configurable:true});
+ try{await assert.rejects(offline.quotes('IN',['TCS']),/You are offline/);}finally{if(nav)Object.defineProperty(globalThis,'navigator',nav);else delete globalThis.navigator;}
 });

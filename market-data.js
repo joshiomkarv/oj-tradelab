@@ -34,7 +34,13 @@ export function edgeFunctionProvider({ id, label, url, apiKey, getToken, fetch: 
     return { quotes: Array.isArray(data?.quotes) ? data.quotes : [], errors: Array.isArray(data?.errors) ? data.errors : [] };
    } catch (e) {
     if (e instanceof MarketDataError) throw e;
-    throw new MarketDataError(e?.name === 'AbortError' ? label + ' did not respond in time.' : 'Cannot reach ' + label + '. You may be offline.');
+    if (e?.name === 'AbortError') throw new MarketDataError(label + ' did not respond in time.');
+    if (globalThis.navigator?.onLine === false) throw new MarketDataError('Cannot reach ' + label + '. You are offline.');
+    // Online but the request was blocked: a missing Supabase function answers 404 without the
+    // CORS headers the browser needs, so the browser hides it and reports a network error.
+    const err = new MarketDataError('Live prices are not available. Usually the "quotes" Supabase function is not deployed yet (README > Live prices), or this web address is not in its ALLOWED_ORIGINS. Check your connection too.');
+    err.setup = true;
+    throw err;
    } finally { clearTimeout(timer); }
   }
  });
