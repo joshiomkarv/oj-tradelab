@@ -58,7 +58,7 @@ The app has a **Continue with Google** button (email/password remains as a fallb
 4. **Authorize your account on the server** (this is what restricts the database to you):
    1. Sign in once with Google in the app (with "Allow new users to sign up" still on, if your Google account is not a user yet). You will see the setup screen; you can stop there.
    2. Supabase > **SQL Editor**: paste and run `supabase/migrations/20261223000000_allowlist.sql`. It only adds an `allowed_users` table, an `is_allowed()` function and a *restrictive* policy on `trading_state`; RLS and existing data are untouched.
-   3. Copy your **Supabase user ID (UID)** from the app: it is shown on the setup screen, on the "Account not authorized" screen and under More > Account (Copy button). It is the same value as Authentication > Users > your user > User UID. In the SQL Editor (do not commit this), run:
+   3. Copy your **Supabase user ID (UID)** from the app: it is shown on the setup screen, and on the "Account not authorized" screen (Copy button). It is the same value as Authentication > Users > your user > User UID. In the SQL Editor (do not commit this), run:
       ```sql
       insert into public.allowed_users (user_id, note)
       values ('PASTE-YOUR-UID-HERE', 'owner')
@@ -66,7 +66,7 @@ The app has a **Continue with Google** button (email/password remains as a fallb
       ```
       (Equivalent by email: `select id, 'owner' from auth.users where email = 'YOUR-EMAIL@gmail.com'` in place of `values (...)`.)
    4. Turn **off** "Allow new users to sign up" (2a).
-   From now on the database returns no trading data to any account that is not on the list, even if someone obtains a valid session. The app shows "Account not authorized" for such accounts, and More > Account shows **Allow-list enforced** for you.
+   From now on the database returns no trading data to any account that is not on the list, even if someone obtains a valid session. The app shows "Account not authorized" for such accounts.
    Run the SQL file before the insert (step 2 then 3). If you ever lock yourself out, rerun the insert; data is never deleted.
 5. If you already created an email/password user with the same Gmail address, Supabase links the Google identity to it automatically, and the existing portfolio is kept.
 
@@ -113,7 +113,7 @@ After changing any runtime file (HTML, CSS, JS, `supabase-config.js`), increment
    - **Upload local data to cloud (one time)**: shown only when this browser has data from the pre-cloud version. It lists what will be uploaded.
 3. The upload is an insert-only operation: if a cloud portfolio already exists, it is refused and the cloud copy is loaded instead. Your local IndexedDB copy is never modified or deleted.
 4. Local data belongs to one browser and address. To upload what you entered at `http://localhost:8080`, sign in **there** first, before using the GitHub Pages URL or your iPhone.
-5. You can still download the old local copy any time: More > Download pre-cloud local data (JSON).
+5. The old local copy stays in that browser's storage; updates and sign-out never delete it.
 
 ## 5. Synchronization behaviour
 - Every buy, sell, price update, level edit, journal note, watchlist change, CSV import and settings change is written to Supabase **before** it is shown as saved. If the write fails, the screen keeps the previous state and shows "Not saved: …".
@@ -170,7 +170,7 @@ The repository is public; your trading data lives in Supabase, not in the reposi
    - Site URL: `https://YOUR-USERNAME.github.io/oj-tradelab/`
    - Redirect URLs (keep both): `https://YOUR-USERNAME.github.io/oj-tradelab/**` and `http://localhost:8080/**`
    No change is needed in Google Cloud: its redirect URI stays `https://vvtwssbakklegyyqtzxu.supabase.co/auth/v1/callback`. The app always asks Supabase to return to its own folder (`…/oj-tradelab/` or `http://localhost:8080/`).
-7. Open the Pages URL, sign in with Google, check More > Account shows **Allow-list enforced** and **App version** matching `sw.js`, and run **Run security check**.
+7. Open the Pages URL, sign in with Google, check More > **App version** matches `sw.js`, and run `npm.cmd run check:cloud` to confirm the database refuses anonymous access.
 8. Updates: follow **7a. Releasing an update** below.
 
 Local development is unchanged: `npm.cmd start` serves http://localhost:8080/. To inspect exactly what will be deployed, run `npm.cmd run build:site` and look in `_site/` (ignored by Git).

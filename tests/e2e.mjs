@@ -160,10 +160,12 @@ try{
   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
   await waitFor("/Synced/.test(document.querySelector('#sync').innerText)",'back online');
  });
- await step('More tab shows account, sync time and revision without overflow',async()=>{
+ await step('More tab shows the account with Sign out; no Cloud sync, UID or Install panels; no overflow',async()=>{
   await idle();await click('[data-tab=more]');
   assert.match(await text('#screen'),/fresh@test\.dev\s+Signed in with email and password/);
-  assert.match(await text('#screen'),/Cloud revision\s+5/);
+  assert.ok(await js("!!document.querySelector('#screen [data-act=sign-out]')"),'Sign out on More');
+  assert.doesNotMatch(await text('#screen'),/Cloud sync|Cloud revision|Install on iPhone|Supabase user ID|Run security check/);
+  assert.equal(await js("!!document.querySelector('#screen #uid')"),false,'UID not on More');
   await noOverflow('more');await shot('5-more');
  });
  await step('sign out clears the session; reload stays signed out',async()=>{
@@ -220,8 +222,7 @@ try{
   await waitFor("/Analytics/.test(document.querySelector('#screen').innerText)",'account button opens More');
   const t=await text('#screen');
   assert.match(t,/Google Owner/);assert.match(t,/google\.owner@test\.dev/);assert.match(t,/Signed in with Google/);
-  assert.match(t,/Allow-list not installed/);
-  assert.equal(await js("document.querySelector('#uid').textContent"),mock.userId('google.owner@test.dev'),'UID shown on More');
+  assert.equal(await js("!!document.querySelector('#screen #uid')"),false,'UID is not on More (only on setup / not-authorized screens)');
   await noOverflow('more-google');await shot('8-google-more');
  });
  await step('cancelled Google consent shows a clear message',async()=>{
@@ -244,14 +245,8 @@ try{
   mock.state.oauth={...mock.state.oauth,user:'google.owner@test.dev',name:'Google Owner'};
   await click('[data-act=google]');
   await waitFor("document.body.dataset.phase==='ready'",'owner ready');
-  await click('[data-tab=more]');assert.match(await text('#screen'),/Allow-list enforced/);
-  const rev=mock.rows.get(mock.userId('google.owner@test.dev')).revision;
-  await click('[data-act=security-check]');
-  await waitFor("document.querySelector('#dialog').open&&/checks passed|failed/.test(document.querySelector('#dialog-body').innerText)",'security check dialog');
-  assert.match(await text('#dialog-body'),/All \d+ checks passed/);
-  await shot('10-security-check');
-  assert.equal(mock.rows.get(mock.userId('google.owner@test.dev')).revision,rev,'security check changed nothing');
-  await click('#close-dialog');
+  await click('[data-tab=more]');assert.match(await text('#screen'),/google\.owner@test\.dev/);
+  await shot('10-more');
  });
  await step('access revoked mid-session: save refused, "not authorized" shown, data kept',async()=>{
   const uid=mock.userId('google.owner@test.dev'), rev=mock.rows.get(uid).revision;

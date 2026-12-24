@@ -25,7 +25,7 @@ function renderAccount(){
  box.setAttribute('aria-label',u?'Account: '+(u.name||u.email):'Account');
 }
 document.addEventListener('error',e=>{const img=e.target;if(img?.tagName==='IMG'&&img.dataset.initials!==undefined){const s=document.createElement('span');s.className=img.className+' initials';s.textContent=img.dataset.initials;s.setAttribute('aria-hidden','true');img.replaceWith(s);}},true);
-const APP_VERSION='2.6.0', APP_BUILD='dev'; // version: `npm run release`; build: stamped by scripts/build-site.mjs
+const APP_VERSION='2.6.1', APP_BUILD='dev'; // version: `npm run release`; build: stamped by scripts/build-site.mjs
 let upd={status:'idle'}, updateHidden=false;
 let marketData=createMarketData(); // replaced by the live-quotes function once signed in (see boot)
 // Live quotes are kept in memory and laid over the saved marks for display (P&L, equity,
@@ -119,9 +119,16 @@ function errorScreen(e){
  $('#screen').innerHTML='<div class="panel"><h2>'+(offline?'Offline: cloud sync unavailable':'Could not open your cloud portfolio')+'</h2><p class="subtle">'+esc(offline?'Your portfolio is stored in your Supabase account and needs an internet connection. Reconnect, then retry. Nothing was changed.':e.message)+'</p><div class="actions">'+button('Retry','retry-open','','')+button('Sign out','sign-out')+'</div></div>';
 }
 // The Supabase Auth user id (auth.uid()) that owner-only database policies refer to. Not a secret.
+function profile(u){return '<div class="profile">'+avatar(u)+'<div><strong>'+esc(u.name||u.email)+'</strong>'+(u.name?'<small>'+esc(u.email)+'</small>':'')+'<small>Signed in with '+(u.provider==='google'?'Google':'email and password')+'</small></div></div>';}
+// More tab: who is signed in, and Sign out.
+function accountPanel(){
+ const u=cloud.user();if(!u)return '';
+ return '<div class="panel uid-panel">'+profile(u)+'<div class="actions">'+button('Sign out','sign-out','','secondary danger')+'</div></div>';
+}
+// Setup and not-authorized screens: the UID is needed to add an account to the allow-list.
 function uidPanel(){
  const u=cloud.user();if(!u)return '';
- return '<div class="panel uid-panel"><div class="profile">'+avatar(u)+'<div><strong>'+esc(u.name||u.email)+'</strong>'+(u.name?'<small>'+esc(u.email)+'</small>':'')+'<small>Signed in with '+(u.provider==='google'?'Google':'email and password')+'</small></div></div><label>Supabase user ID (UID)</label><div class="password"><code id="uid" class="uid">'+esc(u.id)+'</code><button type="button" class="secondary" data-act="copy-uid">Copy</button></div><p class="note">Use this UID to set up owner-only database access (README > Google sign-in, step 4). It identifies your account but grants no access by itself.</p></div>';
+ return '<div class="panel uid-panel">'+profile(u)+'<label>Supabase user ID (UID)</label><div class="password"><code id="uid" class="uid">'+esc(u.id)+'</code><button type="button" class="secondary" data-act="copy-uid">Copy</button></div><p class="note">Use this UID to set up owner-only database access (README > Google sign-in, step 4). It identifies your account but grants no access by itself.</p></div>';
 }
 function deniedScreen(){
  showPhase('error');renderAccount();
@@ -262,7 +269,7 @@ function journal(){
 function more(){
  const a=p(),s=E.stats(a), groups=new Map();
  for(const t of a.exits){const g=groups.get(t.strategy)||{n:0,pnl:0,wins:0};g.n++;g.pnl=E.money(g.pnl+t.pnl);if(t.pnl>0)g.wins++;groups.set(t.strategy,g);}
- return '<h1>Analytics & settings</h1><h2 class="first">Account</h2>'+uidPanel()+updatesPanel()+'<div class="panel"><h3>Cloud sync</h3><div class="cardline"><span>Server access control</span><strong class="'+(allowlist?'gain':'warning')+'">'+(allowlist?'Allow-list enforced':'Allow-list not installed')+'</strong></div><p class="subtle">Both portfolios are saved to your Supabase account after every change and load on any device where you sign in. Changes cannot be saved while offline.</p><div class="cardline"><span>Last successful sync</span><strong>'+esc(sync.at?date(sync.at):'—')+'</strong></div><div class="cardline"><span>Cloud revision</span><strong>'+esc(revision??'—')+'</strong></div><div class="actions">'+button('↻ Refresh from cloud','refresh')+button('Sign out','sign-out','','secondary danger')+'</div><div class="actions">'+button('Run security check','security-check')+'</div><div class="actions">'+button('Download pre-cloud local data (JSON)','local-backup')+'</div><p class="note">The local download is the portfolio this browser kept before cloud sync, if any. It is never uploaded over an existing cloud portfolio.</p></div><h2>Performance & settings</h2><div class="panel"><h3>Performance</h3><div class="grid strategy">'+metric('Closed exits',a.exits.length)+metric('Win rate',s.winRate===null?'—':s.winRate.toFixed(1)+'%')+metric('Profit factor',s.profitFactor===null?(s.grossWin?'∞':'—'):s.profitFactor.toFixed(2))+metric('Max drawdown',s.drawdown.toFixed(2)+'%')+metric('Avg R / exit',s.meanR===null?'—':s.meanR.toFixed(2))+metric('Gross profit',fmt(s.grossWin))+metric('Gross loss',fmt(s.grossLoss))+metric('Open entry risk',fmt(s.openRisk))+'</div><p class="subtle">'+s.wins+' wins · '+s.losses+' losses · '+s.breakEven+' break-even exits.</p><p class="note">Partial sells count as separate exits. Drawdown uses manually recorded equity events, not intraday market data.</p></div><div class="panel"><h3>By strategy</h3>'+([...groups].map(([name,g])=>'<div class="list-row row"><div><strong>'+esc(name)+'</strong><br><small>'+g.n+' exits · '+(g.wins/g.n*100).toFixed(0)+'% wins</small></div><strong class="'+color(g.pnl)+'">'+esc(signed(g.pnl))+'</strong></div>').join('')||'<p class="subtle">Close a trade to begin strategy analytics.</p>')+'</div><form id="capital-form" class="panel"><h3>Starting capital</h3><p class="subtle">Virtual balance for the '+(market==='IN'?'India (INR)':'US (USD)')+' portfolio. Changing it adds or removes the difference from cash; open positions and P&L are kept.</p>'+field('Starting capital ('+(market==='IN'?'₹':'$')+')','capital',a.initial,'number')+'<button class="full">Save starting capital</button></form><form id="risk-form" class="panel"><h3>Risk settings</h3><p class="subtle">Default risk % for new trades. Shares are sized so a stop-out loses at most this share of equity.</p>'+field('Risk per trade (% equity)','risk',a.risk,'number')+'<button class="full">Save risk limit</button></form><div class="panel"><h3>Export selected portfolio</h3><div class="actions">'+['trades','positions','journal','equity','stocks'].map(k=>button(k[0].toUpperCase()+k.slice(1)+' CSV','export',k)).join('')+'</div><div class="actions">'+button('Full JSON backup (both portfolios)','backup')+'</div><p class="note">CSV is for analysis. JSON is a portable record; this version does not restore backups automatically. Keep exports safe.</p></div><div class="panel"><h3>Install on iPhone</h3><p class="subtle">Open the HTTPS-hosted app in Safari, tap Share, then Add to Home Screen. The app opens offline, but your portfolio needs a connection to load and save.</p></div>';
+ return '<h1>Analytics & settings</h1><h2 class="first">Account</h2>'+accountPanel()+updatesPanel()+'<h2>Performance & settings</h2><div class="panel"><h3>Performance</h3><div class="grid strategy">'+metric('Closed exits',a.exits.length)+metric('Win rate',s.winRate===null?'—':s.winRate.toFixed(1)+'%')+metric('Profit factor',s.profitFactor===null?(s.grossWin?'∞':'—'):s.profitFactor.toFixed(2))+metric('Max drawdown',s.drawdown.toFixed(2)+'%')+metric('Avg R / exit',s.meanR===null?'—':s.meanR.toFixed(2))+metric('Gross profit',fmt(s.grossWin))+metric('Gross loss',fmt(s.grossLoss))+metric('Open entry risk',fmt(s.openRisk))+'</div><p class="subtle">'+s.wins+' wins · '+s.losses+' losses · '+s.breakEven+' break-even exits.</p><p class="note">Partial sells count as separate exits. Drawdown uses manually recorded equity events, not intraday market data.</p></div><div class="panel"><h3>By strategy</h3>'+([...groups].map(([name,g])=>'<div class="list-row row"><div><strong>'+esc(name)+'</strong><br><small>'+g.n+' exits · '+(g.wins/g.n*100).toFixed(0)+'% wins</small></div><strong class="'+color(g.pnl)+'">'+esc(signed(g.pnl))+'</strong></div>').join('')||'<p class="subtle">Close a trade to begin strategy analytics.</p>')+'</div><form id="capital-form" class="panel"><h3>Starting capital</h3><p class="subtle">Virtual balance for the '+(market==='IN'?'India (INR)':'US (USD)')+' portfolio. Changing it adds or removes the difference from cash; open positions and P&L are kept.</p>'+field('Starting capital ('+(market==='IN'?'₹':'$')+')','capital',a.initial,'number')+'<button class="full">Save starting capital</button></form><form id="risk-form" class="panel"><h3>Risk settings</h3><p class="subtle">Default risk % for new trades. Shares are sized so a stop-out loses at most this share of equity.</p>'+field('Risk per trade (% equity)','risk',a.risk,'number')+'<button class="full">Save risk limit</button></form><div class="panel"><h3>Export selected portfolio</h3><div class="actions">'+['trades','positions','journal','equity','stocks'].map(k=>button(k[0].toUpperCase()+k.slice(1)+' CSV','export',k)).join('')+'</div><div class="actions">'+button('Full JSON backup (both portfolios)','backup')+'</div><p class="note">CSV is for analysis. JSON is a portable record; this version does not restore backups automatically. Keep exports safe.</p></div>';
 }
 function render(){
  if(phase!=='ready'||!state)return;
@@ -316,16 +323,6 @@ document.addEventListener('click',async e=>{
   await commit(a=>E.markMany(a,prices),u=>'Recorded '+prices.length+' live price'+(prices.length>1?'s':'')+' to your cloud portfolio. Equity '+fmt(E.stats(u).equity)+'.');
   return;
  }
- if(b.dataset.act==='security-check'){
-  busy=true;locks();
-  try{
-   const r=await cloud.securityCheck(),ok=r.every(x=>x.pass);
-   $('#dialog-body').innerHTML='<h2>Security check</h2><p class="'+(ok?'gain':'loss')+'"><strong>'+(ok?'All '+r.length+' checks passed':r.filter(x=>!x.pass).length+' check(s) failed')+'</strong></p>'+r.map(x=>'<div class="list-row"><div class="row"><strong>'+(x.pass?'✔ ':'✖ ')+esc(x.name)+'</strong></div><small>'+esc(x.detail)+'</small></div>').join('')+'<p class="note">Read-only: no trading data was changed. Anonymous access is verified separately with npm.cmd run check:cloud.</p>';
-   $('#dialog').showModal();
-  }catch(x){await failed(x);}
-  finally{busy=false;locks();}
-  return;
- }
  if(b.dataset.market){market=b.dataset.market;draft='';filter='';watchOnly=false;limit=40;go('home');return;}
  if(b.dataset.tab){go(b.dataset.tab);return;}
  const a=b.dataset.act,arg=b.dataset.arg;
@@ -344,7 +341,6 @@ document.addEventListener('click',async e=>{
  }
  if(a==='export')download('OJTradeLab-'+market+'-'+arg+'.csv',exportCSV(state.portfolios[market],arg));
  if(a==='backup')download('OJTradeLab-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(state,null,2),'application/json');
- if(a==='local-backup'){const local=await readLocal();if(local)download('OJTradeLab-local-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(local,null,2),'application/json');else notice('No pre-cloud data is stored in this browser.');}
  }catch(err){notice(err.message||String(err),true);}
 });
 document.addEventListener('input',e=>{if(e.target.id==='symbol'){clearTimeout(symbolTimer);symbolTimer=setTimeout(symbolQuote,700);}if(e.target.closest('#buy-form'))riskPreview(['entry','stop','riskPct'].includes(e.target.name));if(e.target.id==='search'){filter=e.target.value;limit=40;stockResults();}});
