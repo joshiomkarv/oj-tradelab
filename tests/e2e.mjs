@@ -305,6 +305,46 @@ try{
   await click('[data-tab=home]');
   mock.state.allowlist=null;
  });
+ await step('app update: detected, offered, applied only on tap; sign-in, data, unsaved entries and storage kept; old cache removed',async()=>{
+  const version=JSON.parse(readFileSync(path.join(root,'package.json'),'utf8')).version;
+  await waitFor('!!navigator.serviceWorker.controller','service worker in control');
+  const snap=()=>js("(async()=>({session:!!localStorage.getItem('oj-tradelab-session'),keys:Object.keys(localStorage).sort(),idb:(await indexedDB.databases()).map(d=>d.name).sort(),caches:(await caches.keys()).sort()}))()");
+  const before=await snap(), revisions=JSON.stringify([...mock.rows.values()].map(r=>[r.user_id,r.revision]));
+  assert.ok(before.session,'signed in before the update');
+  assert.deepEqual(before.caches,['oj-tradelab-'+version]);
+  await click('[data-tab=more]');
+  assert.equal(await text('#app-version'),version,'Settings shows the installed version');
+  await click('[data-act=check-update]');
+  await waitFor("/Up to date/.test(document.querySelector('#updates-panel').innerText)",'no update yet');
+  assert.equal(await js("document.querySelector('#update').hidden"),true);
+  mock.state.release={version:'9.9.9',build:'feedbeef'}; // a new deploy
+  await click('[data-act=check-update]');
+  await waitFor("!document.querySelector('#update').hidden&&/New version available/.test(document.querySelector('#update').innerText)",'update banner');
+  assert.match(await text('#update'),/Version 9\.9\.9 · build feedbeef/);
+  assert.match(await text('#updates-panel'),/9\.9\.9 · build feedbeef is ready/);
+  // Unsaved entries on the trade form, typed while the update waits: nothing reloads by itself.
+  await click('[data-tab=trade]');
+  await set('#symbol','INFY');await set('#entry','1500');await set('#stop','1450');await set('#target','1600');await set('#reason','keep this note');
+  await sleep(1500);
+  assert.equal(await js("document.querySelector('#entry').value"),'1500','no automatic reload');
+  assert.equal(await js("document.querySelector('#update').hidden"),false);
+  await noOverflow('update banner');await shot('12-update-available');
+  await click('#update [data-act=update-now]');
+  await waitFor("document.body.dataset.phase==='ready'&&/Updated to version 9\.9\.9/.test(document.querySelector('#notice').innerText)",'reloaded into the new version',20000);
+  assert.deepEqual(await js("['symbol','entry','stop','target','reason'].map(id=>document.querySelector('#'+id)?.value)"),['INFY','1500','1450','1600','keep this note'],'unsaved entries restored');
+  assert.equal(await js("sessionStorage.getItem('oj-tradelab-update-form')"),null,'temporary copy removed');
+  const after=await snap();
+  assert.ok(after.session,'still signed in (Supabase session kept)');
+  assert.ok(before.keys.every(k=>after.keys.includes(k)),'localStorage kept: '+before.keys.join(','));
+  assert.deepEqual(after.idb,before.idb,'IndexedDB kept');
+  assert.deepEqual(after.caches,['oj-tradelab-9.9.9-feedbeef'],'old app cache removed');
+  assert.equal(JSON.stringify([...mock.rows.values()].map(r=>[r.user_id,r.revision])),revisions,'no cloud writes during the update');
+  assert.equal(await js("document.querySelector('#update').hidden"),true);
+  await shot('13-updated');
+  await click('[data-tab=more]');
+  assert.equal(await text('#app-version'),'9.9.9 · build feedbeef');
+  await click('[data-tab=home]');
+ });
  await step('service worker never caches Supabase API responses',async()=>{
   const n=await js(`(async()=>{let urls=[];for(const k of await caches.keys()){urls.push(...(await (await caches.open(k)).keys()).map(r=>r.url));}return urls.filter(u=>/\\/(rest|auth)\\/v1\\//.test(u)).length+':'+urls.length})()`);
   assert.match(n,/^0:/,'cached API responses: '+n);

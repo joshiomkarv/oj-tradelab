@@ -171,10 +171,29 @@ The repository is public; your trading data lives in Supabase, not in the reposi
    - Redirect URLs (keep both): `https://YOUR-USERNAME.github.io/oj-tradelab/**` and `http://localhost:8080/**`
    No change is needed in Google Cloud: its redirect URI stays `https://vvtwssbakklegyyqtzxu.supabase.co/auth/v1/callback`. The app always asks Supabase to return to its own folder (`…/oj-tradelab/` or `http://localhost:8080/`).
 7. Open the Pages URL, sign in with Google, check More > Account shows **Allow-list enforced** and **App version** matching `sw.js`, and run **Run security check**.
-8. Updates: edit, bump `CACHE` in `sw.js` and `APP_VERSION` in `app.js`, run `npm.cmd test`, then `git add . ; git commit -m "..." ; git push`. The workflow redeploys in about a minute.
+8. Updates: follow **7a. Releasing an update** below.
 
 Local development is unchanged: `npm.cmd start` serves http://localhost:8080/. To inspect exactly what will be deployed, run `npm.cmd run build:site` and look in `_site/` (ignored by Git).
 Official guide: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
+
+### 7a. Releasing an update
+The release version lives in three places that must agree: `package.json`, `APP_VERSION` in `app.js` and `CACHE` in `sw.js`. One command sets all three:
+```powershell
+npm.cmd run release -- patch      # 2.6.0 -> 2.6.1  (or: minor, major, or an exact version such as 2.7.0)
+npm.cmd test
+npm.cmd run test:e2e
+git add .
+git commit -m "Release 2.6.1: <what changed>"
+git push
+```
+- **Which bump:** `patch` for fixes, `minor` for new features, `major` for big changes.
+- **Cache versioning is automatic:** the Pages build adds a hash of all deployed files to the cache name (`oj-tradelab-2.6.1-1a2b3c4d`) and shows it as the build in Settings. Any deploy that changes a file therefore reaches installed apps as an update, even if you forget to bump the version. CI fails if the three versions disagree (`npm.cmd run check:version`).
+- **What users see:** the app checks for a new version when it opens, when it comes back to the foreground (iPhone), when it reconnects, every 30 minutes while open, and on **More > App version > Check for updates**. The new version downloads in the background. A **New version available** banner then offers **Update now** or **Later**. Nothing reloads by itself.
+- **Update now** waits for any cloud save to finish (and asks you to close an open window first). It keeps unsaved form entries for that tab, switches to the new version, reloads and puts the entries back. The Supabase sign-in (localStorage), IndexedDB and your cloud portfolio are never cleared. Only old `oj-tradelab-*` app caches are deleted.
+- **Later**, or closing the app, is fine too: the waiting version is used the next time the app starts with no other tab open.
+- **Timing:** GitHub Pages may serve the previous files for up to 10 minutes after a deploy. New files are always fetched past the browser cache, so a check after that shows the update.
+- **Upgrading from 2.5 or earlier:** those versions have no banner. The new version takes over in the background and appears the next time the app is opened.
+- **Check after a release:** open the site, then More > App version shows the new version and build. On iPhone, open the Home Screen app, tap **Update now** when the banner appears, and check the version.
 
 ## 8. Install on your iPhone
 1. In Safari, open your GitHub Pages HTTPS URL (not localhost, which points to the iPhone itself).
@@ -221,6 +240,8 @@ Choose the market, Stocks > Import CSV, select the file. Accepted headers includ
 - `src/engine.ts`, `src/csv.ts` → `engine.js`, `csv.js`: trading calculations and import/export (`npm.cmd run build`).
 - `db.js`: read access to pre-cloud IndexedDB data for migration/backups.
 - `manifest.webmanifest`, `assets/`, `sw.js`: installation and app-shell cache (Supabase responses are never cached).
+- `pwa-update.js`: update detection, the New version banner and Update now (keeps sign-in, data and unsaved entries).
+- `scripts/release.mjs`: sets the release version in package.json, app.js and sw.js (`npm.cmd run release -- patch`).
 - `server.mjs`: local development server.
 - `scripts/build-site.mjs`, `scripts/check-secrets.mjs`, `.github/workflows/pages.yml`: GitHub Pages build, secret scan and deployment.
 - `tests/`: unit tests, GitHub Pages subfolder test (`site.test.mjs`), Supabase mock (`mock-supabase.mjs`), browser E2E (`e2e.mjs`), live project checks (`live-check.mjs`).
@@ -238,11 +259,11 @@ Choose the market, Stocks > Import CSV, select the file. Accepted headers includ
 - **"Cannot reach the cloud" / Offline**: check the connection; if Supabase shows the project as paused, restore it in the dashboard.
 - **"changed on another device or tab"**: expected when two sessions edit at once; the latest data is loaded, repeat the action.
 - **Setup screen appears although you had data**: you are signed in with a different account, or the old data lives in another browser/address (see section 4).
-- **Old UI after an update**: bump `CACHE` in `sw.js`, publish, then close and reopen the app (online).
+- **No update banner after a release**: wait about 10 minutes (Pages cache), then tap More > App version > **Check for updates**. If that shows "Up to date" but the build is old, check that the Actions run succeeded. As a last resort, close the app on every device and reopen it while online. Never clear website data to update: it signs you out and removes pre-cloud local data.
 - **Blank screen**: use http://localhost:8080 or the HTTPS URL, not `file://`; check the browser console; make sure `supabase-config.js` was uploaded.
 - **Buy rejected**: whole-number quantity, prices with at most two decimals, stop < entry < target, and both cash and the risk % must allow the size.
 - **"Live prices are not set up yet"**: deploy the `quotes` function (section 6). **"Invalid JWT"/401 right after deploying**: redeploy with `--no-verify-jwt` or turn off Verify JWT for the function. **"Origin not allowed"**: add your app address to `ALLOWED_ORIGINS`. **"Symbol not found"**: use the NSE symbol (e.g. `RELIANCE`, `M&M`) or US ticker (`BRK.B`).
 - **Import fails**: comma-delimited CSV with the right headers; not `.xlsx`.
 
 ## Verification
-`npm.cmd test` covers the trading engine (sizing, buy/sell, partials, P&L, rejections, alerts, capital/risk settings, CSV), the cloud client against a Supabase mock (Google OAuth PKCE exchange, code replay and verifier mismatch, cancelled consent, disabled sign-ups, server allow-list, sign-in errors, persistent sessions, token refresh and expiry, new-account initialization, insert-only creation, save/reload across sessions, revision conflicts, cross-user isolation, offline/timeouts, payload validation) the market-data interface and the live-quotes function (auth, allow-list, origin and input checks, Yahoo parsing). `npm.cmd run test:e2e` signs in through the real UI in a mobile-sized headless browser and checks setup, trading, reload, conflicts, refresh, offline behaviour, live prices (trade-form quote, live P&L, stop alert, Record prices, setup message), sign-out, migration, cache rules and JavaScript errors. `npm.cmd run check:cloud` checks your real project without changing data.
+`npm.cmd test` covers the trading engine (sizing, buy/sell, partials, P&L, rejections, alerts, capital/risk settings, CSV), the cloud client against a Supabase mock (Google OAuth PKCE exchange, code replay and verifier mismatch, cancelled consent, disabled sign-ups, server allow-list, sign-in errors, persistent sessions, token refresh and expiry, new-account initialization, insert-only creation, save/reload across sessions, revision conflicts, cross-user isolation, offline/timeouts, payload validation) app updates (one version in three files, content-hashed cache names, detect/wait/apply/reload decisions, expiry of saved entries), the market-data interface and the live-quotes function (auth, allow-list, origin and input checks, Yahoo parsing). `npm.cmd run test:e2e` signs in through the real UI in a mobile-sized headless browser and checks setup, trading, reload, conflicts, refresh, offline behaviour, live prices (trade-form quote, live P&L, stop alert, Record prices, setup message), an app update (banner, no automatic reload, Update now, unsaved entries restored, still signed in, localStorage/IndexedDB untouched, old cache removed, no cloud writes), sign-out, migration, cache rules and JavaScript errors. `npm.cmd run check:cloud` checks your real project without changing data.

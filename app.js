@@ -1,4 +1,5 @@
 import * as E from './engine.js';
+import {createUpdater,saveForms,takeSavedForms,restoreFields} from './pwa-update.js';
 import {stockCSV,exportCSV} from './csv.js';
 import {readLocal} from './db.js';
 import {createCloud,CloudError} from './cloud.js';
@@ -24,7 +25,8 @@ function renderAccount(){
  box.setAttribute('aria-label',u?'Account: '+(u.name||u.email):'Account');
 }
 document.addEventListener('error',e=>{const img=e.target;if(img?.tagName==='IMG'&&img.dataset.initials!==undefined){const s=document.createElement('span');s.className=img.className+' initials';s.textContent=img.dataset.initials;s.setAttribute('aria-hidden','true');img.replaceWith(s);}},true);
-const APP_VERSION='2.5.1'; // keep in step with CACHE in sw.js
+const APP_VERSION='2.6.0', APP_BUILD='dev'; // version: `npm run release`; build: stamped by scripts/build-site.mjs
+let upd={status:'idle'}, updateHidden=false;
 let marketData=createMarketData(); // replaced by the live-quotes function once signed in (see boot)
 // Live quotes are kept in memory and laid over the saved marks for display (P&L, equity,
 // stop/target alerts, sell price). They are saved to the cloud only via "Record prices".
@@ -108,6 +110,7 @@ function showPhase(next){phase=next;document.body.dataset.phase=next;if(next!=='
 function signedOut(msg=''){
  authMsg=msg;state=null;revision=null;for(const m of ['IN','US']){live[m]={};liveStatus[m]={};}liveOff=false;localCopy=null;allowlist=null;sync={status:'idle',at:null};showPhase('signin');notice();renderAccount();
  $('#screen').innerHTML='<form id="signin-form" class="panel auth" novalidate><h1>Sign in</h1><p class="subtle">Your paper portfolios are saved to your private Supabase account. Only authorized accounts can open trading data.</p><div id="auth-error" class="error" role="alert"'+(authMsg?'':' hidden')+'>'+esc(authMsg)+'</div><button type="button" class="google-btn full" data-act="google" id="google-btn">'+GOOGLE_G+'<span>Continue with Google</span></button><div class="divider"><span>or use email and password</span></div><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required></div><div class="field"><label for="password">Password</label><div class="password"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="secondary" data-act="toggle-password" aria-controls="password" aria-pressed="false">Show</button></div></div><button class="full secondary" type="submit" id="signin-btn">Sign in with email</button><p class="note">Signing in needs an internet connection. You stay signed in on this device until you sign out.</p></form>';
+ restoreAfterUpdate();
 }
 function loadingScreen(text){showPhase('loading');$('#screen').innerHTML='<div class="panel center"><span class="spinner"></span>'+esc(text)+'</div>';}
 function errorScreen(e){
@@ -132,7 +135,7 @@ async function openCloud(){
   if(allowlist===false){deniedScreen();return;}
   const row=await cloud.load();
   if(!row){await setupScreen();return;}
-  state=row.payload;revision=row.revision;showPhase('ready');setSync('synced');render();
+  state=row.payload;revision=row.revision;showPhase('ready');setSync('synced');render();restoreAfterUpdate();
   if(tab==='home'&&liveAuto)refreshLive();
  }catch(e){if(e.kind==='auth')signedOut(e.message);else errorScreen(e);}
 }
@@ -259,7 +262,7 @@ function journal(){
 function more(){
  const a=p(),s=E.stats(a), groups=new Map();
  for(const t of a.exits){const g=groups.get(t.strategy)||{n:0,pnl:0,wins:0};g.n++;g.pnl=E.money(g.pnl+t.pnl);if(t.pnl>0)g.wins++;groups.set(t.strategy,g);}
- return '<h1>Analytics & settings</h1><h2 class="first">Account</h2>'+uidPanel()+'<div class="panel"><h3>Cloud sync</h3><div class="cardline"><span>Server access control</span><strong class="'+(allowlist?'gain':'warning')+'">'+(allowlist?'Allow-list enforced':'Allow-list not installed')+'</strong></div><p class="subtle">Both portfolios are saved to your Supabase account after every change and load on any device where you sign in. Changes cannot be saved while offline.</p><div class="cardline"><span>Last successful sync</span><strong>'+esc(sync.at?date(sync.at):'—')+'</strong></div><div class="cardline"><span>Cloud revision</span><strong>'+esc(revision??'—')+'</strong></div><div class="actions">'+button('↻ Refresh from cloud','refresh')+button('Sign out','sign-out','','secondary danger')+'</div><div class="actions">'+button('Run security check','security-check')+'</div><div class="actions">'+button('Download pre-cloud local data (JSON)','local-backup')+'</div><p class="note">The local download is the portfolio this browser kept before cloud sync, if any. It is never uploaded over an existing cloud portfolio.</p></div><h2>Performance & settings</h2><div class="panel"><h3>Performance</h3><div class="grid strategy">'+metric('Closed exits',a.exits.length)+metric('Win rate',s.winRate===null?'—':s.winRate.toFixed(1)+'%')+metric('Profit factor',s.profitFactor===null?(s.grossWin?'∞':'—'):s.profitFactor.toFixed(2))+metric('Max drawdown',s.drawdown.toFixed(2)+'%')+metric('Avg R / exit',s.meanR===null?'—':s.meanR.toFixed(2))+metric('Gross profit',fmt(s.grossWin))+metric('Gross loss',fmt(s.grossLoss))+metric('Open entry risk',fmt(s.openRisk))+'</div><p class="subtle">'+s.wins+' wins · '+s.losses+' losses · '+s.breakEven+' break-even exits.</p><p class="note">Partial sells count as separate exits. Drawdown uses manually recorded equity events, not intraday market data.</p></div><div class="panel"><h3>By strategy</h3>'+([...groups].map(([name,g])=>'<div class="list-row row"><div><strong>'+esc(name)+'</strong><br><small>'+g.n+' exits · '+(g.wins/g.n*100).toFixed(0)+'% wins</small></div><strong class="'+color(g.pnl)+'">'+esc(signed(g.pnl))+'</strong></div>').join('')||'<p class="subtle">Close a trade to begin strategy analytics.</p>')+'</div><form id="capital-form" class="panel"><h3>Starting capital</h3><p class="subtle">Virtual balance for the '+(market==='IN'?'India (INR)':'US (USD)')+' portfolio. Changing it adds or removes the difference from cash; open positions and P&L are kept.</p>'+field('Starting capital ('+(market==='IN'?'₹':'$')+')','capital',a.initial,'number')+'<button class="full">Save starting capital</button></form><form id="risk-form" class="panel"><h3>Risk settings</h3><p class="subtle">Default risk % for new trades. Shares are sized so a stop-out loses at most this share of equity.</p>'+field('Risk per trade (% equity)','risk',a.risk,'number')+'<button class="full">Save risk limit</button></form><div class="panel"><h3>Export selected portfolio</h3><div class="actions">'+['trades','positions','journal','equity','stocks'].map(k=>button(k[0].toUpperCase()+k.slice(1)+' CSV','export',k)).join('')+'</div><div class="actions">'+button('Full JSON backup (both portfolios)','backup')+'</div><p class="note">CSV is for analysis. JSON is a portable record; this version does not restore backups automatically. Keep exports safe.</p></div><div class="panel"><h3>Install on iPhone</h3><p class="subtle">Open the HTTPS-hosted app in Safari, tap Share, then Add to Home Screen. The app opens offline, but your portfolio needs a connection to load and save.</p><p class="note">App version '+APP_VERSION+'</p></div>';
+ return '<h1>Analytics & settings</h1><h2 class="first">Account</h2>'+uidPanel()+updatesPanel()+'<div class="panel"><h3>Cloud sync</h3><div class="cardline"><span>Server access control</span><strong class="'+(allowlist?'gain':'warning')+'">'+(allowlist?'Allow-list enforced':'Allow-list not installed')+'</strong></div><p class="subtle">Both portfolios are saved to your Supabase account after every change and load on any device where you sign in. Changes cannot be saved while offline.</p><div class="cardline"><span>Last successful sync</span><strong>'+esc(sync.at?date(sync.at):'—')+'</strong></div><div class="cardline"><span>Cloud revision</span><strong>'+esc(revision??'—')+'</strong></div><div class="actions">'+button('↻ Refresh from cloud','refresh')+button('Sign out','sign-out','','secondary danger')+'</div><div class="actions">'+button('Run security check','security-check')+'</div><div class="actions">'+button('Download pre-cloud local data (JSON)','local-backup')+'</div><p class="note">The local download is the portfolio this browser kept before cloud sync, if any. It is never uploaded over an existing cloud portfolio.</p></div><h2>Performance & settings</h2><div class="panel"><h3>Performance</h3><div class="grid strategy">'+metric('Closed exits',a.exits.length)+metric('Win rate',s.winRate===null?'—':s.winRate.toFixed(1)+'%')+metric('Profit factor',s.profitFactor===null?(s.grossWin?'∞':'—'):s.profitFactor.toFixed(2))+metric('Max drawdown',s.drawdown.toFixed(2)+'%')+metric('Avg R / exit',s.meanR===null?'—':s.meanR.toFixed(2))+metric('Gross profit',fmt(s.grossWin))+metric('Gross loss',fmt(s.grossLoss))+metric('Open entry risk',fmt(s.openRisk))+'</div><p class="subtle">'+s.wins+' wins · '+s.losses+' losses · '+s.breakEven+' break-even exits.</p><p class="note">Partial sells count as separate exits. Drawdown uses manually recorded equity events, not intraday market data.</p></div><div class="panel"><h3>By strategy</h3>'+([...groups].map(([name,g])=>'<div class="list-row row"><div><strong>'+esc(name)+'</strong><br><small>'+g.n+' exits · '+(g.wins/g.n*100).toFixed(0)+'% wins</small></div><strong class="'+color(g.pnl)+'">'+esc(signed(g.pnl))+'</strong></div>').join('')||'<p class="subtle">Close a trade to begin strategy analytics.</p>')+'</div><form id="capital-form" class="panel"><h3>Starting capital</h3><p class="subtle">Virtual balance for the '+(market==='IN'?'India (INR)':'US (USD)')+' portfolio. Changing it adds or removes the difference from cash; open positions and P&L are kept.</p>'+field('Starting capital ('+(market==='IN'?'₹':'$')+')','capital',a.initial,'number')+'<button class="full">Save starting capital</button></form><form id="risk-form" class="panel"><h3>Risk settings</h3><p class="subtle">Default risk % for new trades. Shares are sized so a stop-out loses at most this share of equity.</p>'+field('Risk per trade (% equity)','risk',a.risk,'number')+'<button class="full">Save risk limit</button></form><div class="panel"><h3>Export selected portfolio</h3><div class="actions">'+['trades','positions','journal','equity','stocks'].map(k=>button(k[0].toUpperCase()+k.slice(1)+' CSV','export',k)).join('')+'</div><div class="actions">'+button('Full JSON backup (both portfolios)','backup')+'</div><p class="note">CSV is for analysis. JSON is a portable record; this version does not restore backups automatically. Keep exports safe.</p></div><div class="panel"><h3>Install on iPhone</h3><p class="subtle">Open the HTTPS-hosted app in Safari, tap Share, then Add to Home Screen. The app opens offline, but your portfolio needs a connection to load and save.</p></div>';
 }
 function render(){
  if(phase!=='ready'||!state)return;
@@ -281,6 +284,9 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.id==='close-dialog'){$('#dialog').close();return;}
  if(b.dataset.act==='toggle-password'){const i=$('#password'),show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Hide':'Show';b.setAttribute('aria-pressed',String(show));i.focus();return;}
+ if(b.dataset.act==='update-now'){await updateNow();return;}
+ if(b.dataset.act==='update-later'){updateHidden=true;renderUpdate();return;}
+ if(b.dataset.act==='check-update'){await updater.check(true);return;}
  if(busy||!cloud)return;
  if(b.dataset.act==='google'){
   busy=true;locks();b.classList.add('loading');b.querySelector('span').textContent='Opening Google…';
@@ -376,7 +382,40 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 window.addEventListener('online',()=>{if(phase==='ready')syncNow(false);else if(phase==='error'&&!busy)openCloud();});
 window.addEventListener('offline',()=>{if(phase==='ready')setSync('offline');});
 
-if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+// App updates (pwa-update.js): new versions download in the background and wait for "Update now".
+const updater=createUpdater({onChange:u=>{const was=upd.status;upd=u;if(u.status==='available'&&was!=='available')updateHidden=false;renderUpdate();}});
+function versionText(v){return v?v.version+(v.build&&v.build!=='dev'?' · build '+v.build:''):'';}
+function renderUpdate(){
+ const bar=$('#update');if(bar){
+  const show=(upd.status==='available'||upd.status==='updating')&&!updateHidden;
+  bar.hidden=!show;
+  if(show)bar.innerHTML='<div><strong>New version available</strong><small>'+esc(upd.next?'Version '+versionText(upd.next):'Tap Update now to load it')+'</small></div>'+(upd.status==='updating'?'<span class="spinner"></span>':button('Update now','update-now','','')+button('Later','update-later','','secondary'));
+ }
+ const p=$('#updates-panel');if(p)p.outerHTML=updatesPanel();
+}
+function updatesPanel(){
+ const s=upd.status, line=s==='available'?'<strong class="gain">Version '+esc(versionText(upd.next)||'update')+' is ready</strong>':s==='checking'?'Checking…':s==='downloading'?'Downloading the new version…':s==='updating'?'Updating…':s==='current'?'Up to date'+(upd.checkedAt?' · checked '+esc(clock(upd.checkedAt)):''):s==='error'?'<span class="loss">'+esc(upd.error)+'</span>':s==='unsupported'?'Automatic updates are not supported in this browser.':'Checks automatically when the app opens.';
+ return '<div class="panel" id="updates-panel"><h3>App version</h3><div class="cardline"><span>Installed</span><strong id="app-version">'+esc(versionText({version:APP_VERSION,build:APP_BUILD}))+'</strong></div><p class="subtle">'+line+'</p><div class="actions">'+(s==='available'?button('Update now','update-now','',''):'')+(s!=='unsupported'?button('Check for updates','check-update').replace('<button ',s==='checking'||s==='updating'?'<button disabled ':'<button '):'')+'</div><p class="note">Updates keep your sign-in, trading data and unsaved entries. They never clear app storage.</p></div>';
+}
+// Update now: wait for any cloud save, keep unsaved entries for this tab, then switch.
+async function updateNow(){
+ if($('#dialog').open){notice('Finish or close the open window first, then tap Update now.',true);return;}
+ for(let i=0;busy&&i<150;i++)await new Promise(r=>setTimeout(r,100));
+ if(busy){notice('Still saving to the cloud. Try Update now again in a moment.',true);return;}
+ saveForms($('#screen'),{tab,market,draft,phase});
+ updater.apply();renderUpdate();
+}
+function restoreAfterUpdate(){
+ const saved=takeSavedForms();if(!saved)return;
+ if(phase==='ready'&&saved.phase==='ready'){
+  if(saved.market==='IN'||saved.market==='US')market=saved.market;
+  if(['home','trade','stocks','journal','more'].includes(saved.tab))tab=saved.tab;
+  draft=saved.draft||'';render();
+ }
+ if(saved.phase===phase)restoreFields($('#screen'),saved.fields);
+ notice('Updated to version '+APP_VERSION+'. Your sign-in, data and unsaved entries were kept.');
+}
+updater.start('./sw.js');
 try{
  cloud=createCloud({url:SUPABASE_URL,key:SUPABASE_PUBLISHABLE_KEY});
  const liveQuotes=edgeFunctionProvider({id:'live',label:'Live quotes',url:SUPABASE_URL.replace(/\/+$/,'')+'/functions/v1/quotes',apiKey:SUPABASE_PUBLISHABLE_KEY,getToken:()=>cloud.accessToken()});

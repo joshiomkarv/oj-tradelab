@@ -17,7 +17,7 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
  // oauth.user: email the fake Google consent "signs in as"; oauth.signupDisabled mimics "Allow new users to sign up" off.
  // allowlist: null = allow-list migration not installed; a Set of user ids = restrictive policy active.
  // prices: fake Yahoo Finance quotes by market and symbol for the real quotes function.
- const state={skew:0,quotesDeployed:true,prices:{IN:{},US:{}},marketOpen:true,oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',signupDisabled:false,deny:false},allowlist:null};
+ const state={skew:0,quotesDeployed:true,prices:{IN:{},US:{}},marketOpen:true,oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',signupDisabled:false,deny:false},allowlist:null,release:null}; // release: {version,build} serves sw.js/app.js as a newer deploy
  const b64url=buf=>Buffer.from(buf).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
  const sha256=async s=>b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const allowed=uid=>state.allowlist===null||state.allowlist.has(uid);
@@ -131,7 +131,12 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
    if(u.pathname==='/supabase-config.js'){res.writeHead(200,{'Content-Type':mime['.js'],'Cache-Control':'no-cache'});return res.end('export const SUPABASE_URL='+JSON.stringify(base)+';\nexport const SUPABASE_PUBLISHABLE_KEY='+JSON.stringify(key)+';\n');}
    const rel=decodeURIComponent(u.pathname).replace(/^\/+/,'')||'index.html', file=path.resolve(root,rel);
    if(!file.startsWith(path.resolve(root)+path.sep)||!mime[path.extname(file)])return send(res,404,{message:'not found'});
-   res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});res.end(await readFile(file));
+   let bytes=await readFile(file);
+   if(state.release&&(rel==='sw.js'||rel==='app.js')){
+    const {version,build}=state.release;
+    bytes=bytes.toString('utf8').replace(/const CACHE='oj-tradelab-[^']*'/,"const CACHE='oj-tradelab-"+version+'-'+build+"'").replace(/APP_VERSION='[^']*'/,"APP_VERSION='"+version+"'").replace(/APP_BUILD='[^']*'/,"APP_BUILD='"+build+"'");
+   }
+   res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});res.end(bytes);
   }catch(e){send(res,e.code==='ENOENT'?404:500,{message:String(e.message||e)});}
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));

@@ -79,7 +79,7 @@ test('PWA manifest: relative start_url/scope, icons exist with the declared size
 test('service worker and every cached file resolve; Supabase is never cached',async()=>{
  const sw=await (await get('sw.js')).text();
  for(const f of shellFiles())assert.equal((await get(f)).status,200,f);
- assert.match(sw,/const CACHE='oj-tradelab-[\d.]+'/);
+ assert.match(sw,/const CACHE='oj-tradelab-\d+\.\d+\.\d+-[0-9a-f]{8}'/,'deployed cache name carries version + content hash');
  assert.match(sw,/origin!==self\.location\.origin\)return/,'cross-origin (Supabase) requests bypass the worker');
 });
 
