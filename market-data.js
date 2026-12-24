@@ -1,22 +1,26 @@
 // Market-data service: one interface for every price source, per market.
 //
-// The app only consumes validated quotes: { symbol, price, at, source }.
-// Today both markets use manual entry. Later, live providers (e.g. Finnhub for
-// US, Upstox for India) plug in through edgeFunctionProvider: the browser calls
-// a backend function (such as a Supabase Edge Function) with the user's session
-// token, and that function holds the provider credentials as secrets.
+// The app only consumes validated quotes:
+//   { symbol, price, at, source, previousClose, state }   (state: open | closed | unknown)
+// Live prices come from the Supabase Edge Function "quotes" (supabase/functions/quotes),
+// which keeps any provider credentials as Supabase secrets (Yahoo Finance needs none).
 // Never put market-data API keys or tokens in frontend code.
 
 export const manualProvider = Object.freeze({
  id: 'manual', label: 'Manual entry', live: false,
- async quotes() { return []; }
+ async quotes() { return { quotes: [], errors: [] }; }
 });
 
-// Generic backend-function provider. Expected contract:
+export class MarketDataError extends Error {
+ constructor(message, status) { super(message); this.name = 'MarketDataError'; this.status = status; }
+}
+
+// Backend-function provider. Contract:
 //   POST <url>  body: { market: 'IN' | 'US', symbols: ['TCS', ...] }
-//   200 -> { quotes: [{ symbol: 'TCS', price: 3912.5, at: '2026-12-23T09:15:00Z' }] }
-export function edgeFunctionProvider({ id, label, url, apiKey, getToken, fetch: doFetch = (...a) => globalThis.fetch(...a), timeoutMs = 10000 }) {
- if (!id || !/^https:\/\//.test(url || '')) throw Error('A live provider needs an id and an HTTPS function URL.');
+//   200 -> { quotes: [{ symbol, price, at, previousClose?, state?, source? }], errors?: [{ symbol, message }] }
+export function edgeFunctionProvider({ id, label, url, apiKey, getToken, fetch: doFetch = (...a) => globalThis.fetch(...a), timeoutMs = 12000 }) {
+ if (!id || !/^https?:\/\/\S+$/.test(url || '')) throw Error('A live provider needs an id and a function URL.');
+ if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url)) throw Error('A live provider URL must use HTTPS.');
  return Object.freeze({
   id, label: label || id, live: true,
   async quotes(market, symbols) {
@@ -24,30 +28,41 @@ export function edgeFunctionProvider({ id, label, url, apiKey, getToken, fetch: 
    try {
     const token = getToken ? await getToken() : null;
     const res = await doFetch(url, { method: 'POST', signal: ctl.signal, cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(apiKey ? { apikey: apiKey } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify({ market, symbols }) });
-    if (!res.ok) throw Error(label + ' prices unavailable (' + res.status + ').');
-    const data = await res.json();
-    return Array.isArray(data?.quotes) ? data.quotes : [];
+    let data = null; try { data = await res.json(); } catch { /* not JSON */ }
+    if (res.status === 404) throw new MarketDataError('Live prices are not set up yet: deploy the "quotes" Supabase function (README > Live prices).', 404);
+    if (!res.ok) throw new MarketDataError((data?.error || label + ' prices unavailable') + ' (' + res.status + ')', res.status);
+    return { quotes: Array.isArray(data?.quotes) ? data.quotes : [], errors: Array.isArray(data?.errors) ? data.errors : [] };
    } catch (e) {
-    throw Error(e?.name === 'AbortError' ? label + ' did not respond in time.' : e.message || String(e));
+    if (e instanceof MarketDataError) throw e;
+    throw new MarketDataError(e?.name === 'AbortError' ? label + ' did not respond in time.' : 'Cannot reach ' + label + '. You may be offline.');
    } finally { clearTimeout(timer); }
   }
  });
 }
+
+const price2 = n => Math.round(Number(n) * 100) / 100;
 
 export function createMarketData(providers = {}) {
  const forMarket = m => providers[m] || manualProvider;
  return {
   provider: forMarket,
   isLive: m => forMarket(m).live,
-  // Returns only well-formed quotes for symbols that were asked for.
+  // Returns only well-formed quotes for symbols that were asked for, plus per-symbol errors.
   async quotes(market, symbols) {
    const wanted = new Set(symbols.map(s => String(s).toUpperCase()));
-   if (!wanted.size) return [];
+   if (!wanted.size) return { quotes: [], errors: [] };
    const p = forMarket(market), raw = await p.quotes(market, [...wanted]);
-   return raw.flatMap(q => {
-    const symbol = String(q?.symbol || '').toUpperCase(), price = Math.round(Number(q?.price) * 100) / 100, at = new Date(q?.at || Date.now());
-    return wanted.has(symbol) && Number.isFinite(price) && price > 0 && price <= 1e9 && !isNaN(at) ? [{ symbol, price, at: at.toISOString(), source: p.id }] : [];
+   const quotes = (raw.quotes || []).flatMap(q => {
+    const symbol = String(q?.symbol || '').toUpperCase(), price = price2(q?.price), at = new Date(q?.at || Date.now()), prev = price2(q?.previousClose);
+    return wanted.has(symbol) && Number.isFinite(price) && price > 0 && price <= 1e9 && !isNaN(at) ? [{
+     symbol, price, at: at.toISOString(),
+     source: typeof q.source === 'string' && /^[a-z0-9-]{1,20}$/.test(q.source) ? q.source : p.id,
+     previousClose: Number.isFinite(prev) && prev > 0 ? prev : null,
+     state: ['open', 'closed'].includes(q.state) ? q.state : 'unknown'
+    }] : [];
    });
+   const errors = (raw.errors || []).flatMap(e => wanted.has(String(e?.symbol || '').toUpperCase()) ? [{ symbol: String(e.symbol).toUpperCase(), message: String(e.message || 'No price').slice(0, 120) }] : []);
+   return { quotes, errors };
   }
  };
 }

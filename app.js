@@ -2,7 +2,7 @@ import * as E from './engine.js';
 import {stockCSV,exportCSV} from './csv.js';
 import {readLocal} from './db.js';
 import {createCloud,CloudError} from './cloud.js';
-import {createMarketData} from './market-data.js';
+import {createMarketData,edgeFunctionProvider} from './market-data.js';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './supabase-config.js';
 
 const $=s=>document.querySelector(s);
@@ -24,9 +24,20 @@ function renderAccount(){
  box.setAttribute('aria-label',u?'Account: '+(u.name||u.email):'Account');
 }
 document.addEventListener('error',e=>{const img=e.target;if(img?.tagName==='IMG'&&img.dataset.initials!==undefined){const s=document.createElement('span');s.className=img.className+' initials';s.textContent=img.dataset.initials;s.setAttribute('aria-hidden','true');img.replaceWith(s);}},true);
-const APP_VERSION='2.4.0'; // keep in step with CACHE in sw.js
-const marketData=createMarketData(); // manual entry for both markets until a live provider is configured
-const p=()=>state.portfolios[market];
+const APP_VERSION='2.5.0'; // keep in step with CACHE in sw.js
+let marketData=createMarketData(); // replaced by the live-quotes function once signed in (see boot)
+// Live quotes are kept in memory and laid over the saved marks for display (P&L, equity,
+// stop/target alerts, sell price). They are saved to the cloud only via "Record prices".
+const live={IN:{},US:{}}, liveStatus={IN:{},US:{}};
+const liveHeld=m=>Object.keys(live[m]).filter(sym=>state?.portfolios[m].lots.some(l=>l.symbol===sym)).length; // live-priced open positions
+let liveAuto=localStorage.getItem('oj-tradelab-live-auto')!=='off', liveBusy=false, liveOff=false, symbolTimer=0;
+const LIVE_EVERY_MS=30000;
+function withLive(a,m){
+ const marks={...a.marks};
+ for(const [s,q] of Object.entries(live[m]))if(!marks[s]||Date.parse(q.fetched||q.at)>=Date.parse(marks[s].at))marks[s]={price:q.price,at:q.at,live:q};
+ return {...a,marks};
+}
+const p=()=>withLive(state.portfolios[market],market); // display view; writes always use state.portfolios
 const fmtFor=(m,n)=>new Intl.NumberFormat(m==='IN'?'en-IN':'en-US',{style:'currency',currency:m==='IN'?'INR':'USD',minimumFractionDigits:2}).format(n);
 const fmt=n=>fmtFor(market,n);
 const signed=n=>(n>0?'+':'')+fmt(n);
@@ -95,7 +106,7 @@ async function syncNow(announce){
 }
 function showPhase(next){phase=next;document.body.dataset.phase=next;if(next!=='ready'&&$('#dialog').open)$('#dialog').close();}
 function signedOut(msg=''){
- authMsg=msg;state=null;revision=null;localCopy=null;allowlist=null;sync={status:'idle',at:null};showPhase('signin');notice();renderAccount();
+ authMsg=msg;state=null;revision=null;for(const m of ['IN','US']){live[m]={};liveStatus[m]={};}liveOff=false;localCopy=null;allowlist=null;sync={status:'idle',at:null};showPhase('signin');notice();renderAccount();
  $('#screen').innerHTML='<form id="signin-form" class="panel auth" novalidate><h1>Sign in</h1><p class="subtle">Your paper portfolios are saved to your private Supabase account. Only authorized accounts can open trading data.</p><div id="auth-error" class="error" role="alert"'+(authMsg?'':' hidden')+'>'+esc(authMsg)+'</div><button type="button" class="google-btn full" data-act="google" id="google-btn">'+GOOGLE_G+'<span>Continue with Google</span></button><div class="divider"><span>or use email and password</span></div><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required></div><div class="field"><label for="password">Password</label><div class="password"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="secondary" data-act="toggle-password" aria-controls="password" aria-pressed="false">Show</button></div></div><button class="full secondary" type="submit" id="signin-btn">Sign in with email</button><p class="note">Signing in needs an internet connection. You stay signed in on this device until you sign out.</p></form>';
 }
 function loadingScreen(text){showPhase('loading');$('#screen').innerHTML='<div class="panel center"><span class="spinner"></span>'+esc(text)+'</div>';}
@@ -122,6 +133,7 @@ async function openCloud(){
   const row=await cloud.load();
   if(!row){await setupScreen();return;}
   state=row.payload;revision=row.revision;showPhase('ready');setSync('synced');render();
+  if(tab==='home'&&liveAuto)refreshLive();
  }catch(e){if(e.kind==='auth')signedOut(e.message);else errorScreen(e);}
 }
 function summary(s){
@@ -133,7 +145,7 @@ async function setupScreen(){
  showPhase('setup'); // only after the local read, so the phase and the screen change together
  const user=cloud.user();
  $('#screen').innerHTML='<h1>Set up your cloud portfolio</h1><p class="subtle">Signed in as '+esc(user?.email)+'. This account has no cloud portfolio yet.</p>'+uidPanel()+
-  '<div class="panel"><h3>Start fresh</h3><p class="subtle">India swing trading with ₹3,00,000 and US intraday with $1,000 of virtual cash. You can change starting capital later under More.</p><div class="actions">'+button('Create new cloud portfolio','create-fresh','','')+'</div></div>'+
+  '<div class="panel"><h3>Start fresh</h3><p class="subtle">India with ₹3,00,000 and USA with $1,000 of virtual cash. You can change starting capital later under More.</p><div class="actions">'+button('Create new cloud portfolio','create-fresh','','')+'</div></div>'+
   (localCopy?'<div class="panel"><h3>Upload this device\'s data (one time)</h3><p class="subtle">This browser has a portfolio saved before cloud sync:</p>'+summary(localCopy)+'<p class="note">The upload only works while your cloud account is empty, so an existing cloud portfolio is never overwritten. The copy on this device is not changed or deleted.</p><div class="actions">'+button('Upload local data to cloud','migrate-local','','')+'</div></div>':'<p class="note">No pre-cloud data was found in this browser. To upload old data, sign in from the same browser and address where you used the app before (for example http://localhost:8080).</p>')+
   '<div class="actions">'+button('Sign out','sign-out')+'</div>';
 }
@@ -158,19 +170,69 @@ function chart(history){
  const low=Math.min(...points),high=Math.max(...points),spread=high-low||1;
  const coords=points.map((y,i)=>[8+i/(points.length-1)*304,100-(y-low)/spread*86]);
  const line=coords.map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
- return '<svg class="chart" viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Portfolio equity over latest saved events"><path d="M8 102 H312 M8 57 H312 M8 12 H312" stroke="#304557" stroke-width=".7" fill="none"/><polygon points="8,105 '+line+' 312,105" fill="#65dfb6" opacity=".12"/><polyline points="'+line+'" fill="none" stroke="#65dfb6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="row"><small>'+esc(fmt(low))+' low</small><small>'+esc(fmt(high))+' high</small></div><p class="note">Last '+points.length+' saved events · manually marked prices</p>';
+ return '<svg class="chart" viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Portfolio equity over latest saved events"><path d="M8 102 H312 M8 57 H312 M8 12 H312" stroke="#304557" stroke-width=".7" fill="none"/><polygon points="8,105 '+line+' 312,105" fill="#65dfb6" opacity=".12"/><polyline points="'+line+'" fill="none" stroke="#65dfb6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="row"><small>'+esc(fmt(low))+' low</small><small>'+esc(fmt(high))+' high</small></div><p class="note">Last '+points.length+' saved events'+(liveHeld(market)?' · equity now uses live prices':' · manually marked prices')+'</p>';
 }
 function lotCard(l){
- const a=p(), mark=a.marks[l.symbol], v=mark?.price??l.entry, pnl=E.money((v-l.entry)*l.qty), status=E.status(l,a);
- return '<article class="panel"><div class="row"><div><div class="symbol">'+esc(l.symbol)+'</div><small>'+l.qty+' shares · '+esc(l.strategy)+'</small></div><div><div class="price '+color(pnl)+'">'+esc(signed(pnl))+'</div><small>Unrealized P&L</small></div></div><div class="line"></div><div class="row"><span class="tag '+(status==='OPEN'?'':'hit')+'">'+status+'</span><small>'+esc(mark?'Manual · '+date(mark.at):'At entry')+'</small></div><div class="cardline"><span>Entry <strong>'+esc(fmt(l.entry))+'</strong></span><span>Mark <strong>'+esc(fmt(v))+'</strong></span></div><div class="cardline"><span>Stop <strong>'+esc(fmt(l.stop))+'</strong></span><span>Target <strong>'+esc(fmt(l.target))+'</strong></span></div><div class="actions">'+button('Update price','mark',l.symbol)+button('Edit levels','levels',l.id)+button('Sell','sell',l.id,'secondary danger')+'</div></article>';
+ const a=p(), mark=a.marks[l.symbol], q=mark?.live, v=mark?.price??l.entry, pnl=E.money((v-l.entry)*l.qty), status=E.status(l,a);
+ const day=q?.previousClose?(q.price-q.previousClose)/q.previousClose*100:null;
+ const source=q?'Live · '+clock(q.at)+' · '+sourceName(q.source)+(q.state==='closed'?' · market closed':''):mark?'Saved · '+date(mark.at):'At entry';
+ return '<article class="panel"><div class="row"><div><div class="symbol">'+esc(l.symbol)+'</div><small>'+l.qty+' shares · '+esc(l.strategy)+'</small></div><div><div class="price '+color(pnl)+'">'+esc(signed(pnl))+'</div><small>Unrealized P&L</small></div></div><div class="line"></div><div class="row"><span class="tag '+(status==='OPEN'?'':'hit')+'">'+status+'</span><small class="'+(q?'live-src':'')+'">'+(q?'<i class="dot synced"></i>':'')+esc(source)+'</small></div><div class="cardline"><span>Entry <strong>'+esc(fmt(l.entry))+'</strong></span><span>'+(q?'Live':'Mark')+' <strong>'+esc(fmt(v))+'</strong>'+(day===null?'':' <strong class="'+color(day)+'">'+(day>0?'+':'')+day.toFixed(2)+'%</strong>')+'</span></div><div class="cardline"><span>Stop <strong>'+esc(fmt(l.stop))+'</strong></span><span>Target <strong>'+esc(fmt(l.target))+'</strong></span></div><div class="actions">'+button('Update price','mark',l.symbol)+button('Edit levels','levels',l.id)+button('Sell','sell',l.id,'secondary danger')+'</div></article>';
+}
+const clock=s=>new Date(s).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const sourceName=s=>({yahoo:'Yahoo Finance'}[s]||s);
+function liveBar(){
+ const st=liveStatus[market], n=liveHeld(market);
+ const text=liveBusy?'Updating live prices…':st.error?st.error:st.at?'Updated '+clock(st.at)+(st.state?' · market '+st.state:'')+(st.failed?' · '+st.failed:''):'Not updated yet';
+ return '<div class="panel live-bar"><div class="row"><div><strong>Live prices</strong><small id="live-status" class="'+(st.error?'loss':'')+'">'+esc(text)+'</small></div>'+button(liveBusy?'Updating…':'↻ Update','live-refresh','','secondary live-btn')+'</div><div class="row live-opts"><label class="toggle"><input type="checkbox" id="live-auto"'+(liveAuto?' checked':'')+'> Auto-update every 30 s</label>'+(n?button('Record prices','live-record','','secondary live-btn'):'')+'</div></div>';
+}
+// Fetch live quotes for the open positions of the current market.
+async function refreshLive(manual=false){
+ if(phase!=='ready'||!state||liveBusy)return;
+ const m=market, syms=[...new Set(state.portfolios[m].lots.map(l=>l.symbol))];
+ if(!syms.length||(!manual&&liveOff))return;
+ if(manual)liveOff=false;
+ liveBusy=true;if(tab==='home'&&m===market&&!busy)render();
+ const before=new Map(state.portfolios[m].lots.map(l=>[l.id,E.status(l,withLive(state.portfolios[m],m))]));
+ try{
+  const {quotes,errors}=await marketData.quotes(m,syms);
+  const fetched=new Date().toISOString(); // a quote is newer than any mark saved before it was fetched, even if the last trade (q.at) was earlier
+  for(const q of quotes)live[m][q.symbol]={...q,fetched};
+  const states=[...new Set(quotes.map(q=>q.state).filter(s=>s!=='unknown'))];
+  liveStatus[m]={at:new Date(),tried:Date.now(),state:states.length===1?states[0]:'',failed:errors.length?errors.map(e=>e.symbol+': '+e.message).join(', '):''};
+  const view=withLive(state.portfolios[m],m), hits=state.portfolios[m].lots.filter(l=>{const s=E.status(l,view);return s!=='OPEN'&&s!==before.get(l.id);});
+  if(hits.length&&m===market)notice(hits.map(l=>l.symbol+(E.status(l,view)==='STOP HIT'?' hit its stop ('+fmt(l.stop)+')':' reached its target ('+fmt(l.target)+')')+' at '+fmt(view.marks[l.symbol].price)).join('\n'),E.status(hits[0],view)==='STOP HIT');
+ }catch(e){
+  liveStatus[m]={...liveStatus[m],tried:Date.now(),error:e.message||String(e)};
+  if(e.status===404||e.status===403)liveOff=true; // not deployed / not authorized: stop auto-updates until tapped
+ }finally{
+  liveBusy=false;
+  if(tab==='home'&&m===market&&!busy&&!$('#dialog').open)render();
+ }
+}
+function liveDue(){const t=liveStatus[market].tried;return !t||Date.now()-t>LIVE_EVERY_MS-2000;} // also paces retries after errors
+setInterval(()=>{if(liveAuto&&tab==='home'&&document.visibilityState==='visible'&&!busy&&!$('#dialog').open&&liveDue())refreshLive();},5000);
+// Trade form: show a live quote for the typed symbol.
+async function symbolQuote(){
+ const box=$('#symbol-live'),input=$('#symbol');if(!box||!input)return;
+ const s=input.value.trim().toUpperCase();
+ if(!/^[A-Z0-9][A-Z0-9.&_-]{0,29}$/.test(s)){box.innerHTML='';return;}
+ box.innerHTML='<span class="spinner"></span>Getting live price…';
+ try{
+  const m=market,{quotes,errors}=await marketData.quotes(m,[s]);
+  if($('#symbol')?.value.trim().toUpperCase()!==s||m!==market)return;
+  const q=quotes[0];
+  if(!q){box.innerHTML='<span class="loss">'+esc(errors[0]?.message||'No live price for '+s)+'</span>';return;}
+  live[m][q.symbol]={...q,fetched:new Date().toISOString()};
+  box.innerHTML='<span><i class="dot synced"></i>Live <strong>'+esc(fmt(q.price))+'</strong> · '+esc(clock(q.at))+(q.state==='closed'?' · market closed':'')+'</span>'+button('Use as entry','use-live',String(q.price),'secondary live-btn');
+ }catch(e){if(box.isConnected)box.innerHTML='<span class="loss">'+esc(e.message||String(e))+'</span>';}
 }
 function home(){
  const a=p(), s=E.stats(a);
- return '<div class="hero panel"><div class="eyebrow">PORTFOLIO EQUITY</div><div class="big">'+esc(fmt(s.equity))+'</div><p class="'+color(s.total)+'">'+esc(signed(s.total))+' ('+s.returns.toFixed(2)+'%)</p>'+chart(a.history)+'<div class="line"></div><div class="grid">'+metric('Available cash',fmt(a.cash))+metric('Invested (cost)',fmt(s.invested))+metric('Market value',fmt(s.value))+metric('Starting capital',fmt(a.initial))+metric('Realized P&L',signed(s.realized),color(s.realized))+metric('Open P&L',signed(s.unrealized),color(s.unrealized))+'</div></div>'+button('+ New paper trade','new','','full')+'<div class="row section-head"><h2>Open positions</h2><span class="muted">'+a.lots.length+' open lots</span></div>'+ (a.lots.length?a.lots.map(lotCard).join(''):'<div class="panel empty">No open positions yet.<br>Make your first paper trade to begin.</div>')+'<p class="note">Price source: '+esc(marketData.provider(market).label)+'. Stops and targets are alerts based on the latest marked price, not automatic sell orders.</p>';
+ return '<div class="hero panel"><div class="eyebrow">PORTFOLIO EQUITY</div><div class="big">'+esc(fmt(s.equity))+'</div><p class="'+color(s.total)+'">'+esc(signed(s.total))+' ('+s.returns.toFixed(2)+'%)</p>'+chart(a.history)+'<div class="line"></div><div class="grid">'+metric('Available cash',fmt(a.cash))+metric('Invested (cost)',fmt(s.invested))+metric('Market value',fmt(s.value))+metric('Starting capital',fmt(a.initial))+metric('Realized P&L',signed(s.realized),color(s.realized))+metric('Open P&L',signed(s.unrealized),color(s.unrealized))+'</div></div>'+button('+ New paper trade','new','','full')+'<div class="row section-head"><h2>Open positions</h2><span class="muted">'+a.lots.length+' open lots</span></div>'+(a.lots.length?liveBar():'')+(a.lots.length?a.lots.map(lotCard).join(''):'<div class="panel empty">No open positions yet.<br>Make your first paper trade to begin.</div>')+'<p class="note">Live prices: '+(market==='IN'?'NSE via Yahoo Finance':'Finnhub if configured, otherwise Yahoo Finance')+'; quotes can be delayed. Equity and P&L above use live prices; they are saved to your cloud history only when you tap Record prices. Stops and targets are alerts, not automatic sell orders.</p>';
 }
 function trade(){
  const a=p();
- return '<h1>New paper trade</h1><p class="subtle">Long-only simulated buy · cash account</p><form id="buy-form" class="panel">'+field('Stock symbol','symbol',draft,'text',market==='IN'?'e.g. TCS':'e.g. AAPL')+'<div class="formgrid">'+field('Entry price','entry','','number','0.00')+field('Stop-loss','stop','','number','0.00')+field('Target price','target','','number','0.00')+field('Risk per trade (%)','riskPct',a.risk,'number','1')+'</div>'+field('Shares (auto-sized from risk %)','qty','','number','0')+'<div id="risk-preview" class="panel"><small>Enter an entry and stop to calculate position size.</small></div><div class="field"><label for="strategy">Strategy</label><select name="strategy" id="strategy"><option>EMA 9/21 + RSI</option><option>UT Bot</option><option>Breakout</option><option>Pullback</option><option>Base-on-base</option><option>Other</option></select></div>'+txt('Reason for entry','reason','Setup, confirmation, risk…')+'<button class="full" type="submit">Execute simulated buy</button><p class="note strategy">Risk limit: '+a.risk+'% of marked equity per trade. No fees or leverage. Prices must be entered manually.</p></form>';
+ return '<h1>New paper trade</h1><p class="subtle">Long-only simulated buy · cash account</p><form id="buy-form" class="panel">'+field('Stock symbol','symbol',draft,'text',market==='IN'?'e.g. TCS':'e.g. AAPL')+'<div id="symbol-live" class="symbol-live" aria-live="polite"></div><div class="formgrid">'+field('Entry price','entry','','number','0.00')+field('Stop-loss','stop','','number','0.00')+field('Target price','target','','number','0.00')+field('Risk per trade (%)','riskPct',a.risk,'number','1')+'</div>'+field('Shares (auto-sized from risk %)','qty','','number','0')+'<div id="risk-preview" class="panel"><small>Enter an entry and stop to calculate position size.</small></div><div class="field"><label for="strategy">Strategy</label><select name="strategy" id="strategy"><option>EMA 9/21 + RSI</option><option>UT Bot</option><option>Breakout</option><option>Pullback</option><option>Base-on-base</option><option>Other</option></select></div>'+txt('Reason for entry','reason','Setup, confirmation, risk…')+'<button class="full" type="submit">Execute simulated buy</button><p class="note strategy">Risk limit: '+a.risk+'% of marked equity per trade. No fees or leverage. Live quotes are a guide; the entry price you type is what is recorded.</p></form>';
 }
 // autoSize: true when entry, stop or risk % changed, so shares follow the risk rule.
 // Editing shares by hand keeps the typed value (it can only be lowered past the limit check).
@@ -205,9 +267,9 @@ function render(){
  document.querySelectorAll('[data-market]').forEach(b=>b.classList.toggle('active',b.dataset.market===market));
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('#screen').innerHTML=({home,trade,stocks,journal,more}[tab])();
- if(tab==='trade')riskPreview();if(tab==='stocks')stockResults();
+ if(tab==='trade'){riskPreview();if(draft)symbolQuote();}if(tab==='stocks')stockResults();
 }
-function go(t){tab=t;notice();render();window.scrollTo(0,0);}
+function go(t){tab=t;notice();render();window.scrollTo(0,0);if(t==='home'&&liveAuto&&liveDue())refreshLive();}
 function dialog(title,form,body){
  $('#dialog-body').innerHTML='<h2>'+esc(title)+'</h2><form id="'+form+'">'+body+'<button class="full">Confirm</button></form>';
  $('#dialog').showModal();
@@ -240,6 +302,14 @@ document.addEventListener('click',async e=>{
  if(b.dataset.act==='migrate-local'){if(localCopy)await createCloudState(localCopy,true);return;}
  if(!state||phase!=='ready')return;
  if(b.dataset.act==='refresh'){await syncNow(true);return;}
+ if(b.dataset.act==='live-refresh'){await refreshLive(true);return;}
+ if(b.dataset.act==='use-live'){$('#entry').value=b.dataset.arg;riskPreview(true);$('#stop').focus();return;}
+ if(b.dataset.act==='live-record'){
+  const m=market,prices=Object.values(live[m]).filter(q=>state.portfolios[m].lots.some(l=>l.symbol===q.symbol)).map(q=>({symbol:q.symbol,price:q.price,at:q.at}));
+  if(!prices.length){notice('No live prices for open positions yet. Tap Update first.',true);return;}
+  await commit(a=>E.markMany(a,prices),u=>'Recorded '+prices.length+' live price'+(prices.length>1?'s':'')+' to your cloud portfolio. Equity '+fmt(E.stats(u).equity)+'.');
+  return;
+ }
  if(b.dataset.act==='security-check'){
   busy=true;locks();
   try{
@@ -266,12 +336,13 @@ document.addEventListener('click',async e=>{
   if(a==='sell')dialog('Sell '+l.symbol,'sell-form','<input type="hidden" name="lot" value="'+esc(l.id)+'">'+field('Shares to sell (max '+l.qty+')','sellQty',l.qty,'number')+field('Exit price','sellPrice',p().marks[l.symbol]?.price??l.entry,'number')+txt('Reason for exit','exitReason','Target, stop, discretionary…'));
   else dialog('Edit '+l.symbol+' levels','levels-form','<input type="hidden" name="lot" value="'+esc(l.id)+'">'+field('Stop-loss','newStop',l.stop,'number')+field('Target','newTarget',l.target,'number'));
  }
- if(a==='export')download('OJTradeLab-'+market+'-'+arg+'.csv',exportCSV(p(),arg));
+ if(a==='export')download('OJTradeLab-'+market+'-'+arg+'.csv',exportCSV(state.portfolios[market],arg));
  if(a==='backup')download('OJTradeLab-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(state,null,2),'application/json');
  if(a==='local-backup'){const local=await readLocal();if(local)download('OJTradeLab-local-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(local,null,2),'application/json');else notice('No pre-cloud data is stored in this browser.');}
  }catch(err){notice(err.message||String(err),true);}
 });
-document.addEventListener('input',e=>{if(e.target.closest('#buy-form'))riskPreview(['entry','stop','riskPct'].includes(e.target.name));if(e.target.id==='search'){filter=e.target.value;limit=40;stockResults();}});
+document.addEventListener('input',e=>{if(e.target.id==='symbol'){clearTimeout(symbolTimer);symbolTimer=setTimeout(symbolQuote,700);}if(e.target.closest('#buy-form'))riskPreview(['entry','stop','riskPct'].includes(e.target.name));if(e.target.id==='search'){filter=e.target.value;limit=40;stockResults();}});
+document.addEventListener('change',e=>{if(e.target.id==='live-auto'){liveAuto=e.target.checked;localStorage.setItem('oj-tradelab-live-auto',liveAuto?'on':'off');if(liveAuto)refreshLive(true);}});
 document.addEventListener('change',async e=>{
  if(e.target.id!=='stock-file'||!e.target.files?.length)return;
  const file=e.target.files[0];let count=0;
@@ -290,7 +361,7 @@ document.addEventListener('submit',async e=>{
  }
  if(!state||phase!=='ready')return;
  const close=()=>$('#dialog').close();
- if(f.id==='buy-form')await commit(a=>E.buy(a,{symbol:v('symbol'),qty:n('qty','Quantity'),entry:n('entry','Entry'),stop:n('stop','Stop'),target:n('target','Target'),strategy:v('strategy'),reason:v('reason'),risk:n('riskPct','Risk %')}),u=>{const l=u.lots[0];return 'Bought '+l.qty+' '+l.symbol+' for '+fmt(l.qty*l.entry)+'. Cash now '+fmt(u.cash)+' · Equity '+fmt(E.stats(u).equity)+'.';},()=>{draft='';tab='home';});
+ if(f.id==='buy-form')await commit(a=>E.buy(a,{symbol:v('symbol'),qty:n('qty','Quantity'),entry:n('entry','Entry'),stop:n('stop','Stop'),target:n('target','Target'),strategy:v('strategy'),reason:v('reason'),risk:n('riskPct','Risk %')}),u=>{const l=u.lots[0];return 'Bought '+l.qty+' '+l.symbol+' for '+fmt(l.qty*l.entry)+'. Cash now '+fmt(u.cash)+' · Equity '+fmt(E.stats(u).equity)+'.';},()=>{draft='';tab='home';setTimeout(()=>refreshLive(),0);});
  if(f.id==='note-form')await commit(a=>E.note(a,v('journalSymbol'),v('journalText')),'Journal note saved.');
  if(f.id==='risk-form')await commit(a=>E.setRisk(a,n('risk','Risk')),'Risk limit saved.');
  if(f.id==='capital-form')await commit(a=>E.setCapital(a,n('capital','Starting capital')),u=>'Starting capital set to '+fmt(u.initial)+'. Cash now '+fmt(u.cash)+'.');
@@ -306,7 +377,11 @@ window.addEventListener('online',()=>{if(phase==='ready')syncNow(false);else if(
 window.addEventListener('offline',()=>{if(phase==='ready')setSync('offline');});
 
 if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
-try{cloud=createCloud({url:SUPABASE_URL,key:SUPABASE_PUBLISHABLE_KEY});}
+try{
+ cloud=createCloud({url:SUPABASE_URL,key:SUPABASE_PUBLISHABLE_KEY});
+ const liveQuotes=edgeFunctionProvider({id:'live',label:'Live quotes',url:SUPABASE_URL.replace(/\/+$/,'')+'/functions/v1/quotes',apiKey:SUPABASE_PUBLISHABLE_KEY,getToken:()=>cloud.accessToken()});
+ marketData=createMarketData({IN:liveQuotes,US:liveQuotes});
+}
 catch(e){showPhase('error');$('#screen').innerHTML='<div class="panel error">'+esc(e.message)+'</div>';}
 if(cloud){
  // Returning from Google: exchange the one-time code, then remove it from the address bar.

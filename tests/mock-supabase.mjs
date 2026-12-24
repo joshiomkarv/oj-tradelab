@@ -8,6 +8,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {createHandler} from '../supabase/functions/quotes/index.ts';
 
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png'};
 
@@ -15,7 +16,8 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
  const users=new Map(), tokens=new Map(), refreshTokens=new Map(), rows=new Map(), log=[], codes=new Map();
  // oauth.user: email the fake Google consent "signs in as"; oauth.signupDisabled mimics "Allow new users to sign up" off.
  // allowlist: null = allow-list migration not installed; a Set of user ids = restrictive policy active.
- const state={oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',signupDisabled:false,deny:false},allowlist:null};
+ // prices: fake Yahoo Finance quotes by market and symbol for the real quotes function.
+ const state={skew:0,quotesDeployed:true,prices:{IN:{},US:{}},marketOpen:true,oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',signupDisabled:false,deny:false},allowlist:null};
  const b64url=buf=>Buffer.from(buf).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
  const sha256=async s=>b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const allowed=uid=>state.allowlist===null||state.allowlist.has(uid);
@@ -36,6 +38,15 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
   return true;
  };
  let base='';
+ const fakeUpstream=async(url,init)=>{
+  if(url.startsWith(base))return fetch(url,init); // session + allow-list checks hit this mock
+  const m=url.match(/\/v8\/finance\/chart\/([^?]+)/);if(!m)throw new Error('unexpected upstream '+url);
+  const ys=decodeURIComponent(m[1]),mk=ys.endsWith('.NS')?'IN':'US',sym=mk==='IN'?ys.slice(0,-3):ys.replace(/-/g,'.'),price=state.prices[mk][sym];
+  if(!price)return new Response(JSON.stringify({chart:{result:null,error:{code:'Not Found'}}}),{status:404});
+  const t=Math.floor(Date.now()/1000);
+  return new Response(JSON.stringify({chart:{result:[{meta:{currency:mk==='IN'?'INR':'USD',regularMarketPrice:price,chartPreviousClose:Math.round(price*0.99*100)/100,regularMarketTime:t,currentTradingPeriod:{regular:state.marketOpen?{start:t-60,end:t+3600}:{start:t-7200,end:t-3600}}}}],error:null}}),{status:200});
+ };
+ let quotesHandler; const quotes=r=>(quotesHandler??=createHandler({now:()=>Date.now()+state.skew,fetch:fakeUpstream,env:{get:k=>k==='SUPABASE_URL'?base:k==='ALLOWED_ORIGINS'?base:undefined}}))(r); // created on first use, once base is known
  const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x'), q=u.searchParams;
   try{
@@ -78,6 +89,7 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
      }
      return send(res,400,{msg:'unsupported grant_type'});
     }
+    if(u.pathname==='/auth/v1/user'&&req.method==='GET'){const t=tokens.get((req.headers.authorization||'').replace(/^Bearer /,''));if(!t||t.exp<Date.now())return send(res,401,{msg:'invalid JWT'});const user=[...users.values()].find(x=>x.id===t.uid);return send(res,200,{id:user.id,email:user.email});}
     if(u.pathname==='/auth/v1/logout'&&req.method==='POST'){tokens.delete((req.headers.authorization||'').replace(/^Bearer /,''));res.writeHead(204);return res.end();}
     if(u.pathname==='/rest/v1/rpc/is_allowed'){
      const bearer=(req.headers.authorization||'').replace(/^Bearer /,''), t=tokens.get(bearer);
@@ -108,6 +120,12 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
      if(req.method==='DELETE')return send(res,403,{code:'42501',message:'permission denied for table trading_state'});
     }
     return send(res,404,{message:'not found'});
+   }
+   if(u.pathname==='/functions/v1/quotes'){
+    if(!state.quotesDeployed)return send(res,404,{code:'NOT_FOUND',message:'Requested function was not found'});
+    const chunks=[];for await(const c of req)chunks.push(c);
+    const r=await quotes(new Request(base+u.pathname,{method:req.method,headers:Object.fromEntries(Object.entries(req.headers).filter(([,v])=>typeof v==='string')),body:['GET','HEAD','OPTIONS'].includes(req.method)?undefined:Buffer.concat(chunks)}));
+    res.writeHead(r.status,Object.fromEntries(r.headers));return res.end(Buffer.from(await r.arrayBuffer()));
    }
    if(!root)return send(res,404,{message:'not found'});
    if(u.pathname==='/supabase-config.js'){res.writeHead(200,{'Content-Type':mime['.js'],'Cache-Control':'no-cache'});return res.end('export const SUPABASE_URL='+JSON.stringify(base)+';\nexport const SUPABASE_PUBLISHABLE_KEY='+JSON.stringify(key)+';\n');}

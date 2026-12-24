@@ -79,6 +79,13 @@ export function sell(p           , lotId        , qty        , exit        , rea
 export function mark(p          ,symbol       ,v       )           {
   symbol=symbolOf(symbol); return snapshot({...p,marks:{...p.marks,[symbol]:{price:price(v),at:now()}}});
 }
+// Saves several (e.g. live) prices at once as marks, with one equity-history point.
+export function markMany(p          ,prices                                          )           {
+  if(!prices.length) throw Error('No prices to record.');
+  const marks={...p.marks};
+  for(const q of prices){const at=q.at&&!isNaN(Date.parse(q.at))?new Date(q.at).toISOString():now();marks[symbolOf(q.symbol)]={price:price(money(q.price)),at};}
+  return snapshot({...p,marks});
+}
 export function levels(p          ,lotId       ,stop       ,target       )           {
   stop=price(stop);target=price(target);
   if(!p.lots.some(l=>l.id===lotId)) throw Error('Position no longer exists.');

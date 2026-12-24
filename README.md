@@ -2,15 +2,16 @@
 Personal paper trading PWA for iPhone and desktop. Portfolios are stored in your own free Supabase project and sync between devices where you sign in. Hosted for free on GitHub Pages. No Apple developer account, TestFlight, brokerage, market-data subscription or npm dependencies required.
 
 ## What you get
-- India swing trading account starting with ₹3,00,000 and US intraday practice account with $1,000; change either under More > Starting capital.
+- India account starting with ₹3,00,000 and USA account with $1,000; change either under More > Starting capital.
 - Separate balances, positions, prices, trade history, watchlists and journals. No currency conversions.
 - Long-only cash orders; shares sized automatically from risk % (default 1%, adjustable per trade and in settings); manual mark updates; stop/target alerts; editable levels; partial and total exits.
 - Realized/unrealized P&L, equity history, event-based drawdown, win rate, profit factor, average R per exit, strategy results.
 - Import Nifty 500 and S&P 500 stock master CSV files; example tickers included, not full index constituents or real quotations.
 - Google sign-in (plus email/password fallback) with name, email and profile picture shown; a server-side allow-list restricts the database to your account; cloud persistence in Supabase PostgreSQL, revision-based conflict protection, sync status, manual refresh, one-time upload of pre-cloud local data.
+- Live prices for open positions and the trade form (Yahoo Finance for India/NSE and USA), updated every 30 s, through your own Supabase Edge Function (section 6).
 - Offline-installable app shell, five CSV export types, full JSON export. Responsive dark UI.
 
-This is a manual simulator, not a market-data terminal or brokerage. It does not automatically execute stops, targets or intraday exits; it has no real-time feed, short sales, leverage, fees, taxes, slippage or exchange calendar. A fill changes the manual mark for the symbol in that portfolio. R-multiple is realized P&L divided by the original risk allocated to the sold shares. Partial sells count as independent exits. The risk limit applies to each new lot; it is not a portfolio-level risk cap. Never treat results as predictions or guaranteed returns.
+This is a paper-trading simulator, not a market-data terminal or brokerage. Live quotes can be delayed and are for practice only. It does not automatically execute stops, targets or intraday exits; it has no short sales, leverage, fees, taxes, slippage or exchange calendar. A fill changes the manual mark for the symbol in that portfolio. R-multiple is realized P&L divided by the original risk allocated to the sold shares. Partial sells count as independent exits. The risk limit applies to each new lot; it is not a portfolio-level risk cap. Never treat results as predictions or guaranteed returns.
 
 ## 1. How it works (and what is safe to commit)
 - The browser talks directly to Supabase's Auth and Data REST APIs (`cloud.js`, no SDK or build step). This works on GitHub Pages because Supabase allows cross-origin requests.
@@ -121,16 +122,26 @@ After changing any runtime file (HTML, CSS, JS, `supabase-config.js`), increment
 - Writes are online-only. When offline, the status shows "Offline: cloud sync unavailable" and changes are refused (nothing is queued). The app shell still opens offline, but your portfolio needs a connection to load.
 - If a request times out after it reached the server, the message says so: tap Refresh to see whether the change was applied before repeating it.
 
-## 6. Live market data (prepared, not enabled)
-`market-data.js` defines one provider interface per market. Both markets currently use **Manual entry** (Home > Update price). Planned providers: Finnhub (US) and Upstox (India).
-Provider credentials must live in a backend function, e.g. a Supabase Edge Function storing them as secrets, never in this repository's frontend files. The browser calls the function with the signed-in user's token:
+## 6. Live prices
+Home shows a **Live prices** panel above your open positions. It updates every 30 s while the app is open on Home (switch off *Auto-update* to update only when you tap **↻ Update**). The trade form also shows the live price as you type a symbol, with **Use as entry**.
+- **Equity, market value and open P&L** use the live price. Each position shows *Live · time · source*, the day change and any stop/target hit (stops and targets are alerts, not orders).
+- Live prices are **not** written to your cloud data automatically. Tap **Record prices** to save them as marks (one history event). **Update price** still sets a manual price.
+- Sources: Yahoo Finance for both markets: India uses NSE prices (`SYMBOL.NS`; enter `SYMBOL.BO` for BSE), USA uses the ticker. No API key is needed. Quotes can be delayed by a few minutes and are for paper trading only.
+
+The prices come from a small Supabase Edge Function, `supabase/functions/quotes/index.ts`. It runs on Supabase's free tier and accepts only signed-in accounts on your allow-list. No key is stored in the frontend.
+
+**Deploy it once**, from this folder in PowerShell:
 ```
-POST https://<project>.supabase.co/functions/v1/quotes
-Authorization: Bearer <user access token>    apikey: <publishable key>
-{ "market": "US", "symbols": ["AAPL", "MSFT"] }
--> { "quotes": [ { "symbol": "AAPL", "price": 189.45, "at": "2026-12-23T15:00:00Z" } ] }
+npx supabase login
+npx supabase functions deploy quotes --project-ref vvtwssbakklegyyqtzxu --no-verify-jwt
 ```
-Wiring it up later is a single line in `app.js`: `createMarketData({US: edgeFunctionProvider({...}), IN: edgeFunctionProvider({...})})`. Quotes are validated (known symbols, positive prices) before use.
+`--no-verify-jwt` is safe here because the function checks the session and the allow-list on every request. The built-in gateway check can reject valid sign-ins on projects that use the newer JWT signing keys.
+Alternative without the CLI: Dashboard > Edge Functions > Deploy a new function > Via editor. Name it `quotes`, paste `index.ts`, deploy. Then under the function's Details, turn **off** "Verify JWT with legacy secret" and save.
+
+Optional setting (Dashboard > Edge Functions > Secrets, or `npx supabase secrets set NAME=value --project-ref vvtwssbakklegyyqtzxu`):
+- `ALLOWED_ORIGINS`: comma-separated web addresses allowed to call the function. The default is `https://joshiomkarv.github.io,http://localhost:8080,http://127.0.0.1:8080`.
+
+Until the function is deployed, the panel says "Live prices are not set up yet" and the app works as before with manual prices.
 
 ## 7. Publish to GitHub Pages for $0
 The repository is public; your trading data lives in Supabase, not in the repository. The workflow `.github/workflows/pages.yml` runs on every push to `main`: it checks that `engine.js`/`csv.js` match `src/`, scans for secrets, runs the unit tests, assembles `_site/` from the app-shell list in `sw.js` (`npm.cmd run build:site`) and publishes only those files. Tests, sources, SQL and docs stay in the repository but are not served.
@@ -205,7 +216,8 @@ Choose the market, Stocks > Import CSV, select the file. Accepted headers includ
 - `cloud.js`: Supabase Auth + REST client (Google OAuth PKCE, email sign-in, sessions, allow-list check, load/create/conditional save).
 - `supabase/migrations/20261223000000_allowlist.sql`: server-side allow-list (run once in SQL Editor).
 - `supabase-config.js`: public project URL and publishable key.
-- `market-data.js`: price-provider interface (manual today; backend-function providers later).
+- `market-data.js`: price-provider interface and the client for the live-quotes function.
+- `supabase/functions/quotes/index.ts`: Edge Function serving live quotes (Yahoo Finance) to allow-listed accounts.
 - `src/engine.ts`, `src/csv.ts` → `engine.js`, `csv.js`: trading calculations and import/export (`npm.cmd run build`).
 - `db.js`: read access to pre-cloud IndexedDB data for migration/backups.
 - `manifest.webmanifest`, `assets/`, `sw.js`: installation and app-shell cache (Supabase responses are never cached).
@@ -229,7 +241,8 @@ Choose the market, Stocks > Import CSV, select the file. Accepted headers includ
 - **Old UI after an update**: bump `CACHE` in `sw.js`, publish, then close and reopen the app (online).
 - **Blank screen**: use http://localhost:8080 or the HTTPS URL, not `file://`; check the browser console; make sure `supabase-config.js` was uploaded.
 - **Buy rejected**: whole-number quantity, prices with at most two decimals, stop < entry < target, and both cash and the risk % must allow the size.
+- **"Live prices are not set up yet"**: deploy the `quotes` function (section 6). **"Invalid JWT"/401 right after deploying**: redeploy with `--no-verify-jwt` or turn off Verify JWT for the function. **"Origin not allowed"**: add your app address to `ALLOWED_ORIGINS`. **"Symbol not found"**: use the NSE symbol (e.g. `RELIANCE`, `M&M`) or US ticker (`BRK.B`).
 - **Import fails**: comma-delimited CSV with the right headers; not `.xlsx`.
 
 ## Verification
-`npm.cmd test` covers the trading engine (sizing, buy/sell, partials, P&L, rejections, alerts, capital/risk settings, CSV), the cloud client against a Supabase mock (Google OAuth PKCE exchange, code replay and verifier mismatch, cancelled consent, disabled sign-ups, server allow-list, sign-in errors, persistent sessions, token refresh and expiry, new-account initialization, insert-only creation, save/reload across sessions, revision conflicts, cross-user isolation, offline/timeouts, payload validation) and the market-data interface. `npm.cmd run test:e2e` signs in through the real UI in a mobile-sized headless browser and checks setup, trading, reload, conflicts, refresh, offline behaviour, sign-out, migration, cache rules and JavaScript errors. `npm.cmd run check:cloud` checks your real project without changing data.
+`npm.cmd test` covers the trading engine (sizing, buy/sell, partials, P&L, rejections, alerts, capital/risk settings, CSV), the cloud client against a Supabase mock (Google OAuth PKCE exchange, code replay and verifier mismatch, cancelled consent, disabled sign-ups, server allow-list, sign-in errors, persistent sessions, token refresh and expiry, new-account initialization, insert-only creation, save/reload across sessions, revision conflicts, cross-user isolation, offline/timeouts, payload validation) the market-data interface and the live-quotes function (auth, allow-list, origin and input checks, Yahoo parsing). `npm.cmd run test:e2e` signs in through the real UI in a mobile-sized headless browser and checks setup, trading, reload, conflicts, refresh, offline behaviour, live prices (trade-form quote, live P&L, stop alert, Record prices, setup message), sign-out, migration, cache rules and JavaScript errors. `npm.cmd run check:cloud` checks your real project without changing data.

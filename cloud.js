@@ -131,6 +131,9 @@ export function createCloud({ url, key, fetch: doFetch = (...a) => globalThis.fe
  const api = {
   user: () => read()?.user || null,
 
+  // A valid (refreshed if needed) access token, e.g. for the live-quotes function.
+  async accessToken() { return (await session()).access_token; },
+
   async signIn(email, password) {
    email = String(email || '').trim();
    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new CloudError('input', 'Enter a valid email address.');

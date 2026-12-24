@@ -78,6 +78,7 @@ try{
  cdp=await connect();
  await step('signed-out start shows only the login screen',async()=>{
   await goto();
+  await js("localStorage.setItem('oj-tradelab-live-auto','off')");await goto();
   assert.equal(await phase(),'signin');
   assert.equal(await js("getComputedStyle(document.querySelector('.nav')).display"),'none');
   await noOverflow('sign-in');await shot('1-signin');
@@ -261,6 +262,47 @@ try{
   mock.state.allowlist=new Set([uid]);
   await click('[data-act=retry-open]');
   await waitFor("document.body.dataset.phase==='ready'",'restored access');
+  mock.state.allowlist=null;
+ });
+ await step('live prices: quote on the trade form, live P&L and day change, stop alert, no automatic writes',async()=>{
+  const uid=mock.userId('google.owner@test.dev');
+  mock.state.allowlist=new Set([uid]);mock.state.prices.IN.TCS=1500;
+  await click('[data-tab=trade]');await set('#symbol','TCS');
+  await waitFor("/Live ₹1,500\\.00/.test(document.querySelector('#symbol-live').innerText)",'live quote on trade form');
+  await click('[data-act=use-live]');
+  assert.equal(await js("document.querySelector('#entry').value"),'1500');
+  await set('#stop','1470');await set('#target','1560');
+  await click('#buy-form button[type=submit]');
+  await waitFor("/Bought 100 TCS/.test(document.querySelector('#notice').innerText)",'buy');
+  await click('[data-act=live-refresh]');
+  await waitFor("/Live ·/.test(document.querySelector('#screen').innerText)",'live price on the position');
+  assert.match(await text('#screen'),/Live\s+₹1,500\.00\s+\+1\.01%/,'live price with day change vs previous close');
+  assert.match(await text('#live-status'),/Updated .* market open/);
+  const rev=mock.rows.get(uid).revision;
+  mock.state.prices.IN.TCS=1465;mock.state.skew+=20000;
+  await click('[data-act=live-refresh]');
+  await waitFor("/TCS hit its stop/.test(document.querySelector('#notice').innerText)",'stop alert');
+  assert.match(await text('#screen'),/STOP HIT/);
+  assert.match(await text('.hero'),/-₹3,500\.00/,'open P&L uses the live price');
+  assert.equal(mock.rows.get(uid).revision,rev,'live updates are not written to the cloud');
+  await shot('11-live-prices');
+  await click('[data-act=sell]');
+  assert.equal(await js("document.querySelector('#sellPrice').value"),'1465','sell defaults to the live price');
+  await click('#close-dialog');
+  await click('[data-act=live-record]');
+  await waitFor("/Recorded 1 live price/.test(document.querySelector('#notice').innerText)",'record prices');
+  assert.equal(mock.rows.get(uid).revision,rev+1);
+  assert.equal(mock.rows.get(uid).payload.portfolios.IN.marks.TCS.price,1465);
+  assert.equal(await js("document.querySelector('#live-auto').checked"),false,'auto-update toggle reflects the saved setting');
+ });
+ await step('live prices: function not deployed shows setup guidance; unknown symbol reported',async()=>{
+  mock.state.quotesDeployed=false;mock.state.skew+=20000;
+  await idle();await click('[data-act=live-refresh]');
+  await waitFor("/not set up yet/.test(document.querySelector('#live-status').innerText)",'not deployed message');
+  mock.state.quotesDeployed=true;
+  await click('[data-tab=trade]');await set('#symbol','NOSUCH');
+  await waitFor("/Symbol not found/.test(document.querySelector('#symbol-live').innerText)",'unknown symbol');
+  await click('[data-tab=home]');
   mock.state.allowlist=null;
  });
  await step('service worker never caches Supabase API responses',async()=>{

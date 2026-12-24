@@ -79,6 +79,13 @@ export function sell(p: Portfolio, lotId: string, qty: number, exit: number, rea
 export function mark(p:Portfolio,symbol:string,v:number):Portfolio {
   symbol=symbolOf(symbol); return snapshot({...p,marks:{...p.marks,[symbol]:{price:price(v),at:now()}}});
 }
+// Saves several (e.g. live) prices at once as marks, with one equity-history point.
+export function markMany(p:Portfolio,prices:{symbol:string;price:number;at?:string}[]):Portfolio {
+  if(!prices.length) throw Error('No prices to record.');
+  const marks={...p.marks};
+  for(const q of prices){const at=q.at&&!isNaN(Date.parse(q.at))?new Date(q.at).toISOString():now();marks[symbolOf(q.symbol)]={price:price(money(q.price)),at};}
+  return snapshot({...p,marks});
+}
 export function levels(p:Portfolio,lotId:string,stop:number,target:number):Portfolio {
   stop=price(stop);target=price(target);
   if(!p.lots.some(l=>l.id===lotId)) throw Error('Position no longer exists.');
