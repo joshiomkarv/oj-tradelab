@@ -17,7 +17,7 @@ export async function startMock({key='sb_publishable_test_key',root=null,accessT
  // oauth.user: email the fake Google consent "signs in as"; oauth.signupDisabled mimics "Allow new users to sign up" off.
  // allowlist: null = allow-list migration not installed; a Set of user ids = restrictive policy active.
  // prices: fake Yahoo Finance quotes by market and symbol for the real quotes function.
- const state={skew:0,quotesDeployed:true,prices:{IN:{},US:{}},marketOpen:true,oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',signupDisabled:false,deny:false},allowlist:null,release:null}; // release: {version,build} serves sw.js/app.js as a newer deploy
+ const state={skew:0,quotesDeployed:true,prices:{IN:{},US:{}},marketOpen:true,oauth:{user:'google.owner@test.dev',name:'Google Owner',avatar:'https://127.0.0.1:9/avatar.png',signupDisabled:false,deny:false},allowlist:null,release:null}; // release: {version,build} serves sw.js/app.js as a newer deploy
  const b64url=buf=>Buffer.from(buf).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
  const sha256=async s=>b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const allowed=uid=>state.allowlist===null||state.allowlist.has(uid);

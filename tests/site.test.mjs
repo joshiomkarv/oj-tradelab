@@ -53,7 +53,9 @@ test('index.html loads under /oj-tradelab/ with every referenced file resolving'
 test('every ES module import resolves relative to the subfolder',async()=>{
  for(const f of listed(out).filter(f=>f.endsWith('.js'))){
   const code=readFileSync(path.join(out,f),'utf8');
-  for(const [,spec] of code.matchAll(/(?:from|import\()\s*['"]([^'"]+)['"]/g)){
+  const specs=[...code.matchAll(/^\s*import\s[^;]*?from\s*['"]([^'"]+)['"]/gm),...code.matchAll(/\bimport\(\s*['"]([^'"]+)['"]/g)].map(m=>m[1]);
+  assert.ok(f!=='app.js'||specs.length>=5,'found app.js imports');
+  for(const spec of specs){
    assert.match(spec,/^\.\//,f+' imports '+spec+' (must be relative)');
    assert.equal((await get(spec)).status,200,f+' -> '+spec);
   }

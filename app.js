@@ -25,7 +25,7 @@ function renderAccount(){
  box.setAttribute('aria-label',u?'Account: '+(u.name||u.email):'Account');
 }
 document.addEventListener('error',e=>{const img=e.target;if(img?.tagName==='IMG'&&img.dataset.initials!==undefined){const s=document.createElement('span');s.className=img.className+' initials';s.textContent=img.dataset.initials;s.setAttribute('aria-hidden','true');img.replaceWith(s);}},true);
-const APP_VERSION='2.6.1', APP_BUILD='dev'; // version: `npm run release`; build: stamped by scripts/build-site.mjs
+const APP_VERSION='2.6.2', APP_BUILD='dev'; // version: `npm run release`; build: stamped by scripts/build-site.mjs
 let upd={status:'idle'}, updateHidden=false;
 let marketData=createMarketData(); // replaced by the live-quotes function once signed in (see boot)
 // Live quotes are kept in memory and laid over the saved marks for display (P&L, equity,
@@ -253,14 +253,36 @@ function riskPreview(autoSize=false){
  const q=Number(val('qty'));
  $('#risk-preview').innerHTML=s?'<div class="row"><div><small>Maximum shares at '+esc(riskPct)+'% risk</small><div class="big" style="font-size:26px">'+s.qty+'</div></div></div>'+(s.qty===0?'<p class="loss">Risk budget or cash is too small for even one share at this stop.</p>':'')+'<div class="line"></div><div class="cardline"><span>Risk budget</span><strong>'+esc(fmt(s.budget))+'</strong></div><div class="cardline"><span>Risk at entered quantity</span><strong class="'+(q>s.qty?'loss':'')+'">'+esc(fmt(q>0?q*(entry-stop):0))+'</strong></div><div class="cardline"><span>Capital required</span><strong>'+esc(fmt(q>0?q*entry:0))+'</strong></div><div class="cardline"><span>Reward / risk</span><strong>'+ (target>entry?((target-entry)/(entry-stop)).toFixed(2)+' R':'—')+'</strong></div>':'<small>Enter an entry and a positive stop below entry to calculate size.</small>';
 }
+// Built-in index lists (data/*.json, refreshed with npm run update:stocks). They are app
+// files cached for offline use, not copied into the cloud portfolio: only the watchlist and
+// your own CSV imports are saved there.
+const INDEX_FILES={IN:'./data/nifty500.json',US:'./data/sp500.json'}, indexData={IN:null,US:null}, indexLoading={};
+function loadIndex(m){
+ if(indexData[m]||indexLoading[m])return;
+ indexLoading[m]=fetch(INDEX_FILES[m]).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
+  .then(j=>{if(!Array.isArray(j?.stocks))throw Error('bad list');indexData[m]=j;})
+  .catch(()=>{indexData[m]={index:m==='IN'?'NIFTY 500':'S&P 500',stocks:[],failed:true};})
+  .finally(()=>{delete indexLoading[m];if(tab==='stocks'&&m===market)stockResults();});
+}
+function stockList(m){
+ const a=state.portfolios[m], d=indexData[m], map=new Map();
+ for(const [symbol,name,sector] of d?.stocks||[])map.set(symbol,{symbol,name,sector});
+ for(const st of a.stocks)if(!map.has(st.symbol))map.set(st.symbol,{symbol:st.symbol,name:st.name,sector:d?.stocks?.length?'Imported':''});
+ a.watchlist.forEach(symbol=>{if(!map.has(symbol))map.set(symbol,{symbol,name:'Custom symbol',sector:''});});
+ return [...map.values()];
+}
 function stocks(){
- return '<h1>Stock master</h1><p class="subtle">'+p().stocks.length+' imported/example symbols · '+p().watchlist.length+' watched</p><div class="panel"><label for="search">Search symbol or company</label><input id="search" value="'+esc(filter)+'" placeholder="Search stocks…" autocomplete="off"><div class="actions">'+button(watchOnly?'Show all':'Watchlist only','toggle-watch')+button('Import CSV','import-stocks')+'</div><input hidden type="file" id="stock-file" accept=".csv,text/csv,text/plain"></div><div class="panel" id="stock-results"></div><p class="note">Starter symbols are examples, not complete index membership. Import current Nifty 500 or S&P 500 CSV in the relevant portfolio.</p>';
+ loadIndex(market);
+ return '<h1>Stocks</h1><p class="subtle" id="stock-count"></p><div class="panel"><label for="search">Search symbol, company or sector</label><input id="search" value="'+esc(filter)+'" placeholder="Search stocks…" autocomplete="off"><div class="actions">'+button(watchOnly?'Show all':'Watchlist only','toggle-watch')+button('Import CSV','import-stocks')+'</div><input hidden type="file" id="stock-file" accept=".csv,text/csv,text/plain"></div><div class="panel" id="stock-results"></div><p class="note" id="stock-source"></p>';
 }
 function stockResults(){
  const box=$('#stock-results');if(!box)return;
- const a=p(), map=new Map(a.stocks.map(s=>[s.symbol,s]));a.watchlist.forEach(symbol=>{if(!map.has(symbol))map.set(symbol,{symbol,name:'Custom symbol'});});
- const search=filter.trim().toLowerCase(), all=[...map.values()].filter(s=>(!watchOnly||a.watchlist.includes(s.symbol))&&(!search||(s.symbol+' '+s.name).toLowerCase().includes(search)));
- box.innerHTML=(all.slice(0,limit).map(s=>'<div class="list-row row"><div class="stock-name"><h3>'+esc(s.symbol)+'</h3><small>'+esc(s.name)+'</small></div><div class="actions no-margin">'+button(a.watchlist.includes(s.symbol)?'★':'☆','watch',s.symbol,'secondary stock-action')+button('Buy','stock-buy',s.symbol,'stock-action')+'</div></div>').join('')||'<div class="empty">No matching stocks.</div>')+(all.length>limit?'<div class="actions">'+button('Show more ('+(all.length-limit)+' remaining)','load-more')+'</div>':'')+'<p class="note">Showing '+Math.min(all.length,limit)+' of '+all.length+'</p>';
+ const a=p(), d=indexData[market];
+ if(!d){box.innerHTML='<div class="empty"><span class="spinner"></span>Loading '+(market==='IN'?'NIFTY 500':'S&P 500')+'…</div>';return;}
+ const list=stockList(market), search=filter.trim().toLowerCase(), all=list.filter(s=>(!watchOnly||a.watchlist.includes(s.symbol))&&(!search||(s.symbol+' '+s.name+' '+s.sector).toLowerCase().includes(search)));
+ $('#stock-count').textContent=(d.stocks.length?d.index+' · '+d.stocks.length+' stocks':list.length+' symbols')+' · '+a.watchlist.length+' in watchlist';
+ $('#stock-source').textContent=d.failed?'The '+d.index+' list could not be loaded (offline before it was first cached?). Showing your own symbols.':d.index+' constituents from '+d.source+', as of '+d.asOf+'. Tap ☆ to add a stock to your watchlist. Import CSV adds other symbols.';
+ box.innerHTML=(all.slice(0,limit).map(s=>'<div class="list-row row"><div class="stock-name"><h3>'+esc(s.symbol)+'</h3><small>'+esc(s.name)+(s.sector?' · '+esc(s.sector):'')+'</small></div><div class="actions no-margin">'+button(a.watchlist.includes(s.symbol)?'★':'☆','watch',s.symbol,'secondary stock-action')+button('Buy','stock-buy',s.symbol,'stock-action')+'</div></div>').join('')||'<div class="empty">'+(watchOnly&&!a.watchlist.length?'Your watchlist is empty. Tap ☆ next to a stock to add it.':'No matching stocks.')+'</div>')+(all.length>limit?'<div class="actions">'+button('Show more ('+(all.length-limit)+' remaining)','load-more')+'</div>':'')+'<p class="note">Showing '+Math.min(all.length,limit)+' of '+all.length+'</p>';
 }
 function journal(){
  const a=p();

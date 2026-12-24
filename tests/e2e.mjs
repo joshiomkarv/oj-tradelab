@@ -302,6 +302,31 @@ try{
   await click('[data-tab=home]');
   mock.state.allowlist=null;
  });
+ await step('Stocks: full NIFTY 500 and S&P 500 lists, search, watchlist; lists are not copied into the cloud portfolio',async()=>{
+  const uid=mock.userId('google.owner@test.dev');
+  await idle();await click('[data-market=IN]');await click('[data-tab=stocks]');
+  await waitFor("/NIFTY 500 · 500 stocks/.test(document.querySelector('#stock-count').innerText)",'NIFTY 500 loaded');
+  assert.match(await text('#stock-source'),/NSE/);
+  await set('#search','mahindra & mahindra');
+  await waitFor("/M&M/.test(document.querySelector('#stock-results').innerText)",'search finds M&M');
+  const rev=mock.rows.get(uid).revision;
+  await click('#stock-results [data-act=watch][data-arg="M&M"]');
+  await waitFor("/1 in watchlist/.test(document.querySelector('#stock-count')?.innerText||'')",'added to watchlist');
+  assert.equal(mock.rows.get(uid).revision,rev+1,'watchlist saved to the cloud');
+  const saved=mock.rows.get(uid).payload.portfolios.IN;
+  assert.ok(saved.watchlist.includes('M&M'));
+  assert.ok(saved.stocks.length<50,'index list not stored in the portfolio ('+saved.stocks.length+')');
+  await set('#search','');await click('[data-act=toggle-watch]');
+  await waitFor("/Showing 1 of 1/.test(document.querySelector('#stock-results').innerText)",'watchlist only');
+  assert.match(await text('#stock-results'),/M&M\s+Mahindra/);
+  await click('[data-act=toggle-watch]');
+  await click('[data-market=US]');await click('[data-tab=stocks]');
+  await waitFor("/S&P 500 · 503 stocks/.test(document.querySelector('#stock-count').innerText)",'S&P 500 loaded');
+  await set('#search','berkshire');
+  await waitFor("/BRK\.B/.test(document.querySelector('#stock-results').innerText)",'search finds BRK.B');
+  await noOverflow('stocks');await shot('11b-stocks');
+  await set('#search','');await click('[data-market=IN]');await click('[data-tab=home]');
+ });
  await step('app update: detected, offered, applied only on tap; sign-in, data, unsaved entries and storage kept; old cache removed',async()=>{
   const version=JSON.parse(readFileSync(path.join(root,'package.json'),'utf8')).version;
   await waitFor('!!navigator.serviceWorker.controller','service worker in control');

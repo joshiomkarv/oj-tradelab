@@ -6,7 +6,7 @@ Personal paper trading PWA for iPhone and desktop. Portfolios are stored in your
 - Separate balances, positions, prices, trade history, watchlists and journals. No currency conversions.
 - Long-only cash orders; shares sized automatically from risk % (default 1%, adjustable per trade and in settings); manual mark updates; stop/target alerts; editable levels; partial and total exits.
 - Realized/unrealized P&L, equity history, event-based drawdown, win rate, profit factor, average R per exit, strategy results.
-- Import Nifty 500 and S&P 500 stock master CSV files; example tickers included, not full index constituents or real quotations.
+- Full NIFTY 500 (India) and S&P 500 (USA) stock lists built in, with search by symbol, company or sector and a watchlist; import a CSV to add other symbols.
 - Google sign-in (the only sign-in option) with name, email and profile picture shown; a server-side allow-list restricts the database to your account; cloud persistence in Supabase PostgreSQL, revision-based conflict protection, sync status, manual refresh, one-time upload of pre-cloud local data.
 - Live prices for open positions and the trade form (Yahoo Finance for India/NSE and USA), updated every 30 s, through your own Supabase Edge Function (section 6).
 - Offline-installable app shell, five CSV export types, full JSON export. Responsive dark UI.
@@ -213,8 +213,21 @@ Hypothetical numbers, not quotes or recommendations.
 - US: entry $50 / stop $49 sizes to 10 shares under the 1% rule.
 - Journal > note what went well. More > Analytics reports outcomes; CSV exports open in Excel.
 
-## 10. Import stock masters
-Save current constituent data as comma-delimited UTF-8 CSV:
+## 10. Stock lists and watchlist
+The Stocks tab lists every NIFTY 500 stock (India) and S&P 500 stock (USA), with company name and sector. Search by symbol, company or sector. Tap ☆ to add a stock to your watchlist, then **Watchlist only** to see just those, or **Buy** to open the trade form with the symbol filled in.
+
+The lists are app files (`data/nifty500.json` from NSE, `data/sp500.json` from the open S&P 500 constituents dataset). They are cached for offline use and are not copied into your cloud portfolio; only your watchlist and any CSV imports are saved there.
+
+**Refresh the lists** (indices are rebalanced a few times a year):
+```powershell
+npm.cmd run update:stocks          # downloads both lists, checks them (about 500 valid symbols each) and rewrites data/*.json
+git diff --stat data/              # see what changed
+npm.cmd run release -- patch
+```
+Then test and push as in 7a. If NSE blocks the download, save its CSV in a browser and pass the files: `node scripts/update-index-lists.mjs nifty500.csv sp500.csv`.
+
+### Import other symbols
+Save constituent data as comma-delimited UTF-8 CSV:
 ```csv
 Symbol,Company Name
 RELIANCE,Reliance Industries
@@ -225,7 +238,7 @@ Symbol,Security
 AAPL,Apple
 BRK.B,Berkshire Hathaway
 ```
-Choose the market, Stocks > Import CSV, select the file. Accepted headers include Symbol/Ticker and Name/Company Name/Security. Import merges by uppercase symbol (last duplicate wins); it does not delete previous symbols. 5 MB max. The imported list is saved to the cloud with the portfolio.
+Choose the market, Stocks > Import CSV, select the file. Accepted headers include Symbol/Ticker and Name/Company Name/Security. Import merges by uppercase symbol (last duplicate wins); it does not delete previous symbols. 5 MB max. Imported symbols are shown alongside the built-in list and saved to the cloud with the portfolio.
 
 ## 11. Protect your data
 - Supabase Free projects are paused after a period of inactivity; your data is kept and you can restore the project from the dashboard. Free projects do not include downloadable backups, so export regularly: More > Full JSON backup, plus CSVs. Keep exports private.
@@ -237,6 +250,7 @@ Choose the market, Stocks > Import CSV, select the file. Accepted headers includ
 - `cloud.js`: Supabase Auth + REST client (Google OAuth PKCE, email sign-in, sessions, allow-list check, load/create/conditional save).
 - `supabase/migrations/20261223000000_allowlist.sql`: server-side allow-list (run once in SQL Editor).
 - `supabase-config.js`: public project URL and publishable key.
+- `data/nifty500.json`, `data/sp500.json`, `scripts/update-index-lists.mjs`: built-in index lists and the script that refreshes them.
 - `market-data.js`: price-provider interface and the client for the live-quotes function.
 - `supabase/functions/quotes/index.ts`: Edge Function serving live quotes (Yahoo Finance) to allow-listed accounts.
 - `src/engine.ts`, `src/csv.ts` → `engine.js`, `csv.js`: trading calculations and import/export (`npm.cmd run build`).

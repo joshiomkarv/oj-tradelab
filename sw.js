@@ -1,7 +1,7 @@
 // Release version, set by `npm run release`. The GitHub Pages build appends a content hash
 // (oj-tradelab-<version>-<hash>), so every deploy that changes any file is a new cache.
-const CACHE='oj-tradelab-2.6.1';
-const FILES=['./','./index.html','./style.css','./app.js','./pwa-update.js','./engine.js','./csv.js','./db.js','./cloud.js','./market-data.js','./supabase-config.js','./manifest.webmanifest','./assets/icon-192.png','./assets/icon-512.png'];
+const CACHE='oj-tradelab-2.6.2';
+const FILES=['./','./index.html','./style.css','./app.js','./pwa-update.js','./engine.js','./csv.js','./db.js','./cloud.js','./market-data.js','./data/nifty500.json','./data/sp500.json','./supabase-config.js','./manifest.webmanifest','./assets/icon-192.png','./assets/icon-512.png'];
 // Only the static app shell is cached. Supabase Auth/Data requests (and any other
 // request, including authenticated API responses) always go straight to the network.
 // Updates never touch localStorage or IndexedDB: only this worker's own caches change.

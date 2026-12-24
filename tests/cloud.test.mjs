@@ -149,7 +149,7 @@ test('Google OAuth (PKCE): authorize URL, code exchange, profile and persistent 
  assert.match(back,/^http:\/\/localhost:8080\/\?code=/);
  assert.doesNotMatch(back,/access_token/,'tokens never travel in the URL');
  const user=await c.completeOAuth(back);
- assert.deepEqual({email:user.email,name:user.name,avatar:user.avatar,provider:user.provider},{email:'google.owner@test.dev',name:'Google Owner',avatar:'https://example.invalid/avatar.png',provider:'google'});
+ assert.deepEqual({email:user.email,name:user.name,avatar:user.avatar,provider:user.provider},{email:'google.owner@test.dev',name:'Google Owner',avatar:'https://127.0.0.1:9/avatar.png',provider:'google'});
  assert.equal(client(storage).user().name,'Google Owner','session survives reload');
  assert.equal(storage.getItem('oj-tradelab-session-pkce'),null,'verifier removed after use');
  await assert.rejects(c.completeOAuth(back),/could not be completed in this window/,'a code cannot be replayed');
