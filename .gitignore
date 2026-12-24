@@ -1,0 +1,31 @@
+# Dependencies and build output
+node_modules/
+_site/
+
+# Secrets: never commit these (only supabase-config.js with the publishable key is allowed)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+credentials*.json
+client_secret*.json
+supabase/.temp/
+supabase/.branches/
+supabase/.env
+
+# Private exports from the app (trades, journal, backups)
+OJTradeLab-*.csv
+OJTradeLab-*.json
+
+# Logs, OS and editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local AI assistant settings
+.claude/

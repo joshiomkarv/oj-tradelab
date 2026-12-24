@@ -1,0 +1,3 @@
+# Consistent LF line endings so CI can verify the generated engine.js/csv.js.
+* text=auto eol=lf
+*.png binary
